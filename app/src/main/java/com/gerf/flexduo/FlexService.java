@@ -16,6 +16,8 @@ import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.animation.DecelerateInterpolator;
 import android.util.DisplayMetrics;
 import android.view.ContextThemeWrapper;
 import android.view.Display;
@@ -185,13 +187,25 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     // ---------------------------------------------------------------- posture
 
+    private static final long ENTER_MS = 300, EXIT_MS = 400;
+    private float pendAngle = -1f;
+
     @Override
     public void onPostureData(Posture p) {
         int c = p.classify(committed == Posture.SEATED);
-        if (c == pending) return;
+        if (c == pending) {
+            // Hinge still moving (e.g. closing the phone through 90 degrees): wait until it holds still.
+            if (c == Posture.SEATED && committed != Posture.SEATED && Math.abs(p.angle - pendAngle) > 6f) {
+                pendAngle = p.angle;
+                h.removeCallbacks(commitRun);
+                h.postDelayed(commitRun, ENTER_MS);
+            }
+            return;
+        }
         pending = c;
+        pendAngle = p.angle;
         h.removeCallbacks(commitRun);
-        if (c != committed) h.postDelayed(commitRun, c == Posture.SEATED ? 650 : 900);
+        if (c != committed) h.postDelayed(commitRun, c == Posture.SEATED ? ENTER_MS : EXIT_MS);
     }
 
     private void commitPosture() {
@@ -237,7 +251,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             return;
         }
         diag("Seated with " + pkg);
-        openWhenRotated(pkg, 10);
+        openWhenRotated(pkg, 32);
     }
 
     /**
@@ -252,11 +266,11 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             return;
         }
         if (triesLeft > 0) {
-            h.postDelayed(() -> openWhenRotated(pkg, triesLeft - 1), 250);
+            h.postDelayed(() -> openWhenRotated(pkg, triesLeft - 1), 80);
             return;
         }
         forceRotation(seatedRotation());
-        waitForTurn(pkg, 6, false);
+        waitForTurn(pkg, 19, false);
     }
 
     private void waitForTurn(final String pkg, final int triesLeft, final boolean retried) {
@@ -273,11 +287,11 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             // This phone counts landscape the other way round: remember that and ask again.
             Prefs.putBool(this, "rotSwap", !Prefs.sp(this).getBoolean("rotSwap", false));
             forceRotation(rotWanted);
-            h.postDelayed(() -> waitForTurn(pkg, 6, true), 250);
+            h.postDelayed(() -> waitForTurn(pkg, 19, true), 80);
             return;
         }
         if (triesLeft > 0) {
-            h.postDelayed(() -> waitForTurn(pkg, triesLeft - 1, retried), 250);
+            h.postDelayed(() -> waitForTurn(pkg, triesLeft - 1, retried), 80);
             return;
         }
         if (hingeLevelOnScreen()) {
@@ -469,9 +483,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             rotationHint();
             // The panel covers the bottom half, so put every app in a pop-up window that covers just
             // the top half: the whole app stays visible.
-            if (Prefs.popupVideo(this)) {
-                h.postDelayed(() -> tryTopPopup(pkg, my), 350);
-            }
+            if (Prefs.popupVideo(this)) h.post(() -> tryTopPopup(pkg, my));
             return;
         }
         attempting = true;
@@ -652,8 +664,10 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         lp.gravity = Gravity.BOTTOM;
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         try {
+            pv.setTranslationY(lp.height);
             wm.addView(pv, lp);
             overlayPanel = pv;
+            pv.animate().translationY(0).setDuration(180).setInterpolator(new DecelerateInterpolator(2f)).start();
         } catch (Exception ex) {
             diag("Couldn't show the floating panel: " + ex.getMessage());
         }
@@ -738,60 +752,118 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         }, 1500);
     }
 
-    /** Try the helper's ways of moving the window one by one, checking after each where it went. */
-    private void helperPopup(final String pkg, final int my, final int method, final Rect before) {
+    private interface RectTest { boolean ok(Rect r); }
+    private interface RectDone { void on(Rect r, boolean ok); }
+
+    /**
+     * Look at the app's window every 50 ms until it passes the test or time runs out, so each step
+     * follows the last one as soon as it lands instead of after a fixed wait. my < 0: no cancel.
+     */
+    private void watchWindow(final String pkg, final int my, final long until, final RectTest test, final RectDone done) {
+        if (my >= 0 && my != gen) return;
+        Rect r = appWindowBounds(pkg);
+        boolean ok = r != null && test.ok(r);
+        if (ok || SystemClock.uptimeMillis() >= until) {
+            done.on(r, ok);
+            return;
+        }
+        h.postDelayed(() -> watchWindow(pkg, my, until, test, done), 50);
+    }
+
+    /**
+     * Try the helper's ways of moving the window, starting with the one that worked last time and
+     * the size that fitted last time, so usually the app lands right first go, in one move.
+     */
+    private void helperPopup(final String pkg, final int my, final int tryNo, final Rect before) {
         final Rect sb = screenBounds();
-        final Rect want = topHalf();
+        int first = Prefs.sp(this).getInt("popWay", 0);
+        int[] order = new int[3];
+        order[0] = first;
+        for (int m = 0, k = 1; m < 3; m++) if (m != first) order[k++] = m;
+        final int method = order[tryNo];
+        final Rect want = learnedTop(sb);
         PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, method, want, res ->
-                h.postDelayed(() -> {
-                    if (my != gen) return;
-                    Rect after = appWindowBounds(pkg);
-                    boolean inTop = after != null && after.height() > 0 && after.bottom <= sb.height() * 0.62f;
-                    diag("Pop-up way " + method + " (" + res + "): window " + shortRect(before) + " -> " + shortRect(after)
-                            + (inTop ? ", now in the top half" : ", still full screen"));
-                    if (inTop) {
-                        poppedPkg = pkg;
-                        poppedByHelper = true;
-                        poppedMethod = method;
-                        fitPopup(pkg, my, after, 0);
-                    } else if (method < 2) {
-                        helperPopup(pkg, my, method + 1, before);
-                    } else {
-                        toast("Couldn't move the app into the top half. Copy status in FlexDuo shows why.");
-                    }
-                }, 1300));
+                watchWindow(pkg, my, SystemClock.uptimeMillis() + 1500,
+                        r -> r.height() > 0 && r.bottom <= sb.height() * 0.62f,
+                        (after, inTop) -> {
+                            diag("Pop-up way " + method + " (" + res + "): window " + shortRect(before) + " -> "
+                                    + shortRect(after) + (inTop ? ", now in the top half" : ", still full screen"));
+                            if (inTop) {
+                                poppedPkg = pkg;
+                                poppedByHelper = true;
+                                poppedMethod = method;
+                                Prefs.putInt(this, "popWay", method);
+                                fitPopup(pkg, my, after, want, 0);
+                            } else if (tryNo < 2) {
+                                helperPopup(pkg, my, tryNo + 1, before);
+                            } else {
+                                toast("Couldn't move the app into the top half. Copy status in FlexDuo shows why.");
+                            }
+                        }));
     }
 
     /** The area for the pop-up: under the status bar, down to the hinge, full width. */
     private Rect topHalf() {
         Rect sb = screenBounds();
-        int status = 0;
+        return new Rect(0, statusBar(), sb.width(), sb.height() / 2);
+    }
+
+    private int statusBar() {
         int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (id != 0) status = getResources().getDimensionPixelSize(id);
-        return new Rect(0, status, sb.width(), sb.height() / 2);
+        return id != 0 ? getResources().getDimensionPixelSize(id) : 0;
+    }
+
+    /** The bounds that gave a perfect fit last time on this screen size, else the plain top half. */
+    private Rect learnedTop(Rect sb) {
+        String v = Prefs.sp(this).getString("popFix", "");
+        String[] p = v.split(",");
+        if (p.length == 6) {
+            try {
+                if (Integer.parseInt(p[0]) == sb.width() && Integer.parseInt(p[1]) == sb.height()) {
+                    return new Rect(Integer.parseInt(p[2]), Integer.parseInt(p[3]), Integer.parseInt(p[4]), Integer.parseInt(p[5]));
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return topHalf();
+    }
+
+    private boolean fitsTop(Rect got, Rect sb) {
+        int hinge = sb.height() / 2;
+        return got.bottom <= hinge + 6 && got.bottom >= hinge - 24 && got.width() >= sb.width() - 12
+                && got.top <= statusBar() + 40;
     }
 
     /**
      * One UI can nudge a pop-up down or shrink it, so its bottom slips under the panel or it leaves
-     * gaps. Measure where it landed and resize it to end exactly at the hinge, full width.
+     * gaps. Measure where it landed, correct the request by the error, and remember what fitted.
      */
-    private void fitPopup(final String pkg, final int my, final Rect got, final int attempt) {
+    private void fitPopup(final String pkg, final int my, final Rect got, final Rect asked, final int attempt) {
         final Rect sb = screenBounds();
         final int hinge = sb.height() / 2;
-        boolean fits = got.bottom <= hinge + 6 && got.bottom >= hinge - 24 && got.width() >= sb.width() - 12;
-        if (fits || attempt >= 2) {
-            if (!fits) diag("Pop-up still doesn't fit: " + shortRect(got));
+        if (fitsTop(got, sb)) {
+            Prefs.sp(this).edit().putString("popFix", sb.width() + "," + sb.height() + "," + asked.left + ","
+                    + asked.top + "," + asked.right + "," + asked.bottom).apply();
             return;
         }
-        final Rect want = new Rect(0, Math.max(0, Math.min(got.top, hinge - 300)), sb.width(), hinge);
-        // Shift up by however far One UI pushed it past the hinge (keeps any caption bar visible).
-        if (got.bottom > hinge && got.top > 0) want.top = Math.max(0, got.top - (got.bottom - hinge));
-        PowerHelper.resizeTask(pkg, want, res -> h.postDelayed(() -> {
-            if (my != gen) return;
-            Rect after = appWindowBounds(pkg);
-            diag("Fit pop-up to " + shortRect(want) + " (" + res + "): now " + shortRect(after));
-            if (after != null) fitPopup(pkg, my, after, attempt + 1);
-        }, 900));
+        if (attempt >= 2) {
+            diag("Pop-up still doesn't fit: " + shortRect(got));
+            return;
+        }
+        final Rect want = new Rect(asked);
+        want.left -= got.left;
+        want.right += sb.width() - got.right;
+        want.bottom -= got.bottom - hinge;
+        if (got.top > statusBar() + 40) want.top -= got.top - statusBar();
+        want.left = Math.max(0, want.left);
+        want.top = Math.max(0, want.top);
+        want.right = Math.min(sb.width(), Math.max(want.left + 100, want.right));
+        want.bottom = Math.max(want.top + 100, want.bottom);
+        PowerHelper.resizeTask(pkg, want, res -> watchWindow(pkg, my, SystemClock.uptimeMillis() + 800,
+                r -> fitsTop(r, sb), (after, ok) -> {
+                    diag("Fit pop-up to " + shortRect(want) + " (" + res + "): now " + shortRect(after));
+                    if (after != null) fitPopup(pkg, my, after, want, attempt + 1);
+                }));
     }
 
     /** Panel button: move the app in front to the top half, or put it back. */
@@ -832,19 +904,19 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     /** Restore through the helper, then check the window really fills the screen; retry once with am. */
     private void restoreAndCheck(final String pkg, final int attempt) {
-        // Wait for the screen to finish turning after unfolding, so "full screen" is the right size.
-        h.postDelayed(() -> PowerHelper.restoreTask(pkg, screenBounds(), res -> h.postDelayed(() -> {
-            Rect full = screenBounds();
-            Rect after = appWindowBounds(pkg);
-            boolean ok = after == null || after.height() >= full.height() * 0.9f;
-            diag("Back to full screen (" + res + "): window " + shortRect(after) + (ok ? "" : ", still short"));
-            if (!ok && attempt == 0) {
-                PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, 2, null, r2 -> {
-                    diag("Full screen retry: " + r2);
-                    h.postDelayed(() -> restoreAndCheck(pkg, 1), 300);
-                });
-            }
-        }, 1200)), attempt == 0 ? 700 : 0);
+        h.postDelayed(() -> PowerHelper.restoreTask(pkg, screenBounds(), res ->
+                watchWindow(pkg, -1, SystemClock.uptimeMillis() + 1500,
+                        r -> r.height() >= screenBounds().height() * 0.9f,
+                        (after, ok) -> {
+                            ok = ok || after == null;
+                            diag("Back to full screen (" + res + "): window " + shortRect(after) + (ok ? "" : ", still short"));
+                            if (!ok && attempt == 0) {
+                                PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, 2, null, r2 -> {
+                                    diag("Full screen retry: " + r2);
+                                    restoreAndCheck(pkg, 1);
+                                });
+                            }
+                        })), attempt == 0 ? 120 : 250);
     }
 
     /** ActivityOptions#setLaunchWindowingMode is hidden; Android may refuse it. */
