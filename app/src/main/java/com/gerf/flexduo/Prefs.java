@@ -89,16 +89,41 @@ final class Prefs {
         return browsers.contains(pkg);
     }
 
+    // Which panel apps get unless you pick one for that app
+    static final int DP_KB_EXCEPT_MEDIA = 0, DP_KB_BROWSERS = 1, DP_MEDIA_ALL = 2;
+    // Per-app choice
+    static final int PC_AUTO = 0, PC_KEYBOARD = 1, PC_MEDIA = 2;
+
+    static int defaultPanel(Context c) { return sp(c).getInt("defPanel", DP_KB_EXCEPT_MEDIA); }
+
+    static int panelChoice(Context c, String pkg) { return sp(c).getInt("pt:" + pkg, PC_AUTO); }
+
+    static void setPanelChoice(Context c, String pkg, int v) {
+        if (v == PC_AUTO) sp(c).edit().remove("pt:" + pkg).apply();
+        else sp(c).edit().putInt("pt:" + pkg, v).apply();
+    }
+
     /**
-     * Keyboard panel for this app? The panel's keyboard button sets it per app. Otherwise every
-     * app gets the keyboard except media apps, which get the media panel.
+     * Keyboard panel for this app? A choice made for the app (panel button or app list) wins.
+     * Otherwise the default: keyboard for everything except media apps, unless changed in settings.
      */
     static boolean keyboardPanel(Context c, String pkg) {
-        if (pkg == null) return true;
-        int v = sp(c).getInt("pt:" + pkg, 0);
-        if (v == 1) return true;
-        if (v == 2) return false;
-        return !isMediaApp(c, pkg);
+        if (pkg == null) return defaultPanel(c) != DP_MEDIA_ALL;
+        int v = panelChoice(c, pkg);
+        if (v == PC_KEYBOARD) return true;
+        if (v == PC_MEDIA) return false;
+        return autoKeyboard(c, pkg, true);
+    }
+
+    /** What "Auto" means for this app. checkPlaying also treats the app playing right now as media. */
+    static boolean autoKeyboard(Context c, String pkg, boolean checkPlaying) {
+        switch (defaultPanel(c)) {
+            case DP_KB_BROWSERS: return isBrowser(c, pkg);
+            case DP_MEDIA_ALL: return false;
+            default:
+                // Browsers stay on the keyboard even while a video plays in a tab.
+                return isBrowser(c, pkg) || !isMediaApp(c, pkg, checkPlaying);
+        }
     }
 
     private static final Set<String> MEDIA_APPS = new HashSet<String>(Arrays.asList(
@@ -111,13 +136,14 @@ final class Prefs {
             "com.sec.android.app.videoplayer"));
 
     /** Known video/music apps, apps that call themselves audio or video, or the app playing right now. */
-    static boolean isMediaApp(Context c, String pkg) {
+    static boolean isMediaApp(Context c, String pkg, boolean checkPlaying) {
         if (MEDIA_APPS.contains(pkg)) return true;
         try {
             ApplicationInfo ai = c.getPackageManager().getApplicationInfo(pkg, 0);
             if (ai.category == ApplicationInfo.CATEGORY_AUDIO || ai.category == ApplicationInfo.CATEGORY_VIDEO) return true;
         } catch (Exception ignored) {
         }
+        if (!checkPlaying) return false;
         try {
             MediaSessionManager msm = (MediaSessionManager) c.getSystemService(Context.MEDIA_SESSION_SERVICE);
             if (msm != null) {
@@ -135,6 +161,6 @@ final class Prefs {
     }
 
     static void setKeyboardPanel(Context c, String pkg, boolean kb) {
-        sp(c).edit().putInt("pt:" + pkg, kb ? 1 : 2).apply();
+        setPanelChoice(c, pkg, kb ? PC_KEYBOARD : PC_MEDIA);
     }
 }

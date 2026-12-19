@@ -152,14 +152,15 @@ public class AppsActivity extends Activity {
     private View rowView(App a, View convert) {
         LinearLayout r;
         ImageView ic;
-        TextView tv;
+        TextView tv, chip;
         Switch sw;
         if (convert instanceof LinearLayout && convert.getTag() instanceof Object[]) {
             r = (LinearLayout) convert;
             Object[] t = (Object[]) convert.getTag();
             ic = (ImageView) t[0];
             tv = (TextView) t[1];
-            sw = (Switch) t[2];
+            chip = (TextView) t[2];
+            sw = (Switch) t[3];
         } else {
             r = Ui.row(this);
             r.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
@@ -169,17 +170,45 @@ public class AppsActivity extends Activity {
             tv.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 8), 0);
             tv.setSingleLine(true);
             r.addView(tv, Ui.lp(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            chip = Ui.text(this, "", 13, Ui.TEXT, false);
+            chip.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+            chip.setSingleLine(true);
+            chip.setFocusable(false);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Ui.dp(this, 10);
+            r.addView(chip, clp);
             sw = new Switch(this);
             sw.setClickable(false);
             sw.setFocusable(false);
             sw.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
             r.addView(sw);
-            r.setTag(new Object[]{ic, tv, sw});
+            r.setTag(new Object[]{ic, tv, chip, sw});
         }
         ic.setImageDrawable(a.icon);
         tv.setText(a.label);
         sw.setChecked(!off.contains(a.pkg));
+        bindChip(chip, a);
         return r;
+    }
+
+    /** Which panel this app gets: tap to go Auto → Keyboard → Media → Auto. */
+    private void bindChip(final TextView chip, final App a) {
+        int v = Prefs.panelChoice(this, a.pkg);
+        String label;
+        if (v == Prefs.PC_KEYBOARD) label = "Keyboard";
+        else if (v == Prefs.PC_MEDIA) label = "Media";
+        else label = "Auto: " + (Prefs.autoKeyboard(this, a.pkg, false) ? "Keyboard" : "Media");
+        chip.setText(label);
+        boolean picked = v != Prefs.PC_AUTO;
+        chip.setTextColor(picked ? Ui.TEXT : Ui.DIM);
+        chip.setBackground(Ui.ripple(Ui.round(picked ? Ui.ACCENT_BG : Ui.CARD, Ui.dp(this, 16), Ui.LINE, Ui.dp(this, 1))));
+        chip.setContentDescription("Panel for " + a.label + ": " + label + ". Tap to change.");
+        chip.setOnClickListener(x -> {
+            int next = v == Prefs.PC_AUTO ? Prefs.PC_KEYBOARD : (v == Prefs.PC_KEYBOARD ? Prefs.PC_MEDIA : Prefs.PC_AUTO);
+            Prefs.setPanelChoice(this, a.pkg, next);
+            bindChip(chip, a);
+        });
     }
 
     private void load() {
@@ -227,7 +256,8 @@ public class AppsActivity extends Activity {
     private void updateStatus() {
         int n = 0;
         for (App a : all) if (off.contains(a.pkg)) n++;
-        status.setText("Flex mode opens only for apps that are switched on. " + (n == 0
+        status.setText("The switch turns flex mode on or off for an app. The chip picks its panel: Auto follows "
+                + "the setting in FlexDuo, or tap it for Keyboard or Media. " + (n == 0
                 ? "All " + all.size() + " apps are on."
                 : n + " of " + all.size() + " switched off."));
     }

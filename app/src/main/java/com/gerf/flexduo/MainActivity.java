@@ -186,12 +186,16 @@ public class MainActivity extends Activity implements Posture.Listener {
         beh.addView(laptop);
         divider(beh);
 
-        beh.addView(label("Keyboard panel"));
-        beh.addView(Ui.text(this, "Every app gets a split keyboard with the touchpad in the middle, except media apps (YouTube, Netflix, "
-                + "Spotify and the like, or whatever is playing), which get media controls. "
-                + "Tap a text box in the top half, then type. The phone's own keyboard stays hidden while it's up. "
-                + "The keyboard button at the top of the panel switches any app between the keyboard and media panels, "
-                + "and FlexDuo remembers your choice for that app.", 13, Ui.DIM, false));
+        beh.addView(label("Which panel apps get"));
+        radios(beh, new String[]{
+                        "Keyboard for every app except media apps (YouTube, Netflix, Spotify, or whatever is playing)",
+                        "Keyboard for browsers only, media controls for everything else",
+                        "Media controls for every app"},
+                new int[]{Prefs.DP_KB_EXCEPT_MEDIA, Prefs.DP_KB_BROWSERS, Prefs.DP_MEDIA_ALL}, Prefs.defaultPanel(this),
+                v -> Prefs.putInt(this, "defPanel", v));
+        beh.addView(Ui.text(this, "The keyboard is split with the touchpad in the middle. Tap a text box in the top half, then "
+                + "type; the phone's own keyboard stays hidden while it's up. To pick a panel for one app, tap the keyboard "
+                + "button at the top of the panel, or set it in Apps.", 13, Ui.DIM, false));
         divider(beh);
 
         beh.addView(label("Left side of the media panel shows"));
