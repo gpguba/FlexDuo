@@ -467,9 +467,9 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             showOverlayPanel();
             diag("Floating panel opened over " + pkg);
             rotationHint();
-            // Media apps centre full-screen video on the whole screen, so half of it ends up under
-            // the panel. Try putting the app in a pop-up window that covers just the top half.
-            if (Prefs.popupVideo(this) && (!Prefs.keyboardPanel(this, pkg) || Prefs.isPlayingNow(this, pkg))) {
+            // The panel covers the bottom half, so put every app in a pop-up window that covers just
+            // the top half: the whole app stays visible.
+            if (Prefs.popupVideo(this)) {
                 h.postDelayed(() -> tryTopPopup(pkg, my), 350);
             }
             return;
