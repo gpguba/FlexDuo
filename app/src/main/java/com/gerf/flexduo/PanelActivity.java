@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 
@@ -70,6 +71,17 @@ public class PanelActivity extends Activity {
         if (d != null) d.getRealMetrics(m);
         else m = getResources().getDisplayMetrics();
         return l[1] + panel.getHeight() / 2 > m.heightPixels / 2;
+    }
+
+    /** True when One UI put the two apps left and right instead of one above the other. */
+    boolean isSideBySide() {
+        DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+        DisplayMetrics m = new DisplayMetrics();
+        if (d != null) d.getRealMetrics(m);
+        else m = getResources().getDisplayMetrics();
+        View root = getWindow().getDecorView();
+        return root.getWidth() < m.widthPixels * 0.75f && root.getHeight() > m.heightPixels * 0.75f;
     }
 
     void showSwapHint() {

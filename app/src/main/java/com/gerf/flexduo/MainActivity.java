@@ -157,15 +157,16 @@ public class MainActivity extends Activity implements Posture.Listener {
         beh.addView(appsRow);
         divider(beh);
 
-        beh.addView(label("How your app gets into the top half"));
+        beh.addView(label("How the panel opens"));
         String[] methods = {
-                "Auto: tries each way and remembers the one that puts the panel at the bottom (recommended)",
-                "Swap in: a placeholder opens the panel below it, then your app takes the placeholder's place",
-                "Beside: panel opens, then reopens your app next to it (panel may land on top)",
-                "Join: panel opens next to the app you're using",
-                "Toggle: uses Android's split-screen shortcut",
-                "Floating panel: no split-screen, the panel covers the bottom half"};
-        int[] methodValues = {Prefs.M_AUTO, Prefs.M_STAGE, Prefs.M_BESIDE, Prefs.M_JOIN, Prefs.M_TOGGLE, Prefs.M_OVERLAY};
+                "Floating panel (recommended): your app stays put and the panel covers the bottom half",
+                "Split-screen, auto: tries each way below. On the Fold 8 One UI splits side by side in laptop pose, "
+                        + "so FlexDuo switches back to the floating panel",
+                "Split-screen, swap in: a placeholder opens the panel below it, then your app takes its place",
+                "Split-screen, beside: panel opens, then reopens your app next to it",
+                "Split-screen, join: panel opens next to the app you're using",
+                "Split-screen, toggle: uses Android's split-screen shortcut"};
+        int[] methodValues = {Prefs.M_OVERLAY, Prefs.M_AUTO, Prefs.M_STAGE, Prefs.M_BESIDE, Prefs.M_JOIN, Prefs.M_TOGGLE};
         radios(beh, methods, methodValues, Prefs.method(this), v -> Prefs.putInt(this, "method", v));
         divider(beh);
 
@@ -214,10 +215,11 @@ public class MainActivity extends Activity implements Posture.Listener {
 
         // About
         LinearLayout about = card("How it works");
-        about.addView(Ui.text(this, "Android doesn't let one app resize another, so FlexDuo uses One UI's own split-screen: "
-                + "your app on top, the FlexDuo panel underneath, split along the hinge. If split-screen can't open, "
-                + "the panel floats over the bottom half instead. The touchpad sends taps and swipes to the top app "
-                + "when you lift your finger. Nothing leaves your phone.", 14, Ui.DIM, false));
+        about.addView(Ui.text(this, "Android doesn't let one app resize another, and on the Fold 8 One UI's split-screen puts "
+                + "apps side by side in laptop pose. So by default the panel floats over the bottom half from the hinge "
+                + "down, and your app keeps running underneath (video apps keep the video in the top half). The touchpad "
+                + "sends taps and swipes to the top half when you lift your finger. Nothing leaves your phone.",
+                14, Ui.DIM, false));
     }
 
     private LinearLayout card(String title) {

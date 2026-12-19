@@ -222,10 +222,13 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             return;
         }
         diag("Seated with " + pkg);
-        openWhenRotated(pkg, 4);
+        openWhenRotated(pkg, 10);
     }
 
-    /** Give auto-rotate about a second to turn the screen; if it doesn't, turn it ourselves. */
+    /**
+     * One UI's own auto-rotate can take a couple of seconds to turn the screen when part-folded, and
+     * it knows which way is up, so give it ~2.5 s. Only if it doesn't turn do we turn it ourselves.
+     */
     private void openWhenRotated(final String pkg, final int triesLeft) {
         if (committed != Posture.SEATED || panelShowing()) return;
         if (hingeLevelOnScreen()) {
@@ -566,6 +569,16 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         h.postDelayed(() -> {
             PanelActivity p = FlexState.panelActivity;
             if (p == null || my != gen) return;
+            if (p.isSideBySide()) {
+                // One UI split left/right across the hinge (it does this on the Fold 8 in laptop
+                // pose), so split-screen can't give app-above-panel. Use the floating panel instead.
+                diag(methodName(m) + " opened, but One UI split side by side: switched to the floating panel");
+                Prefs.putInt(this, "method", Prefs.M_OVERLAY);
+                p.finishAndRemoveTask();
+                showOverlayPanel();
+                toast("One UI split the screen side by side, so FlexDuo switched to the floating panel.");
+                return;
+            }
             boolean bottom = p.isOnBottomHalf();
             // Only remember a method that leaves the panel at the bottom.
             if (bottom) Prefs.putInt(this, "lastGood", m);
@@ -585,12 +598,34 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         toast("Split-screen didn't open, so FlexDuo used the floating panel. You can change this in FlexDuo.");
     }
 
+    /** Keep the floating panel exactly on the bottom half if the screen turns while it's up. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        h.postDelayed(() -> {
+            if (overlayPanel == null) return;
+            try {
+                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) overlayPanel.getLayoutParams();
+                int want = overlayHeight();
+                if (lp.height != want) {
+                    lp.height = want;
+                    wm.updateViewLayout(overlayPanel, lp);
+                }
+            } catch (Exception ignored) {
+            }
+        }, 300);
+    }
+
+    /** Bottom half of the screen when the hinge runs across it, i.e. from the hinge down. */
+    private int overlayHeight() {
+        return screenBounds().height() / 2;
+    }
+
     private void showOverlayPanel() {
         if (overlayPanel != null || wm == null) return;
-        Rect s = screenBounds();
         PanelView pv = new PanelView(new ContextThemeWrapper(this, R.style.AppTheme), true);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, s.height() / 2,
+                WindowManager.LayoutParams.MATCH_PARENT, overlayHeight(),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);

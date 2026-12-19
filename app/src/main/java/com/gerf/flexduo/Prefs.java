@@ -27,7 +27,8 @@ final class Prefs {
     static boolean requireLaptop(Context c) { return sp(c).getBoolean("requireLaptop", true); }
     /** 1 = hinge runs along the sensor Y axis (Samsung book folds), 0 = X axis. */
     static int hingeAxis(Context c) { return sp(c).getInt("hingeAxis", 1); }
-    static int method(Context c) { return sp(c).getInt("method", M_AUTO); }
+    /** Floating panel by default: on the Fold 8 One UI splits side by side in laptop pose. */
+    static int method(Context c) { return sp(c).getInt("method", M_OVERLAY); }
     static int lastGood(Context c) { return sp(c).getInt("lastGood", M_STAGE); }
     static int leftPage(Context c) { return sp(c).getInt("leftPage", PAGE_PAD); }
     static float padSpeed(Context c) { return sp(c).getInt("padSpeed", 18) / 10f; }
