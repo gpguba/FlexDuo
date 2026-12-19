@@ -200,6 +200,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         FlexState.posture = committed;
         if (committed == Posture.SEATED) onSeated();
         else if (prev == Posture.SEATED || committed == Posture.CLOSED) onLeftSeated();
+        else if (committed == Posture.FLAT && !manual && (panelShowing() || poppedPkg != null)) closePanel();
     }
 
     private void onSeated() {
@@ -773,7 +774,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         if (pkg == null) return;
         if (poppedByHelper) {
             poppedByHelper = false;
-            PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, poppedMethod, null, null);
+            restoreAndCheck(pkg, 0);
             return;
         }
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
@@ -786,6 +787,23 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             startActivity(li, o.toBundle());
         } catch (Exception ignored) {
         }
+    }
+
+    /** Restore through the helper, then check the window really fills the screen; retry once with am. */
+    private void restoreAndCheck(final String pkg, final int attempt) {
+        // Wait for the screen to finish turning after unfolding, so "full screen" is the right size.
+        h.postDelayed(() -> PowerHelper.restoreTask(pkg, screenBounds(), res -> h.postDelayed(() -> {
+            Rect full = screenBounds();
+            Rect after = appWindowBounds(pkg);
+            boolean ok = after == null || after.height() >= full.height() * 0.9f;
+            diag("Back to full screen (" + res + "): window " + shortRect(after) + (ok ? "" : ", still short"));
+            if (!ok && attempt == 0) {
+                PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, 2, null, r2 -> {
+                    diag("Full screen retry: " + r2);
+                    h.postDelayed(() -> restoreAndCheck(pkg, 1), 300);
+                });
+            }
+        }, 1200)), attempt == 0 ? 700 : 0);
     }
 
     /** ActivityOptions#setLaunchWindowingMode is hidden; Android may refuse it. */

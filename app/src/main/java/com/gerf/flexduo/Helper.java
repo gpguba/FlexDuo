@@ -30,6 +30,7 @@ import java.util.List;
  *   'S' x y h v         scroll like a mouse wheel at (x, y), no reply
  *   'W' pkg mode l t r b   move the app's task to windowing mode (1 full screen, 5 pop-up) with bounds
  *   'X' pkg mode method l t r b   the same, choosing one of three ways (see moveTask)
+ *   'R' pkg l t r b     back to full screen (bounds = the whole screen) -> what it did
  *   'C' command         run a shell command -> output
  *   'Q'                 quit
  *
@@ -37,7 +38,7 @@ import java.util.List;
  */
 public final class Helper {
     /** Bumped when the protocol changes, so FlexDuo replaces an older helper that's still running. */
-    static final int VERSION = 2;
+    static final int VERSION = 3;
     private static Object inputManager;
     private static Method injectMethod;
 
@@ -106,6 +107,13 @@ public final class Helper {
                         int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
                         Rect bounds = r > l && b > t ? new Rect(l, t, r, b) : null;
                         out.writeUTF(moveTask(pkg, mode, method, bounds));
+                        out.flush();
+                        break;
+                    }
+                    case 'R': {
+                        String pkg = in.readUTF();
+                        int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
+                        out.writeUTF(restoreTask(pkg, new Rect(l, t, r, b)));
                         out.flush();
                         break;
                     }
@@ -214,6 +222,49 @@ public final class Helper {
             Throwable c = t.getCause() != null ? t.getCause() : t;
             return "method " + method + " failed: " + c;
         }
+    }
+
+    /**
+     * Back to full screen, making sure no half-height size is left behind: stretch the pop-up to the
+     * whole screen first, then switch the task to full-screen mode every way we know.
+     */
+    private static String restoreTask(String pkg, Rect full) {
+        StringBuilder r = new StringBuilder();
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            ComponentName[] comp = new ComponentName[1];
+            int taskId = findTask(atm, pkg, comp);
+            if (taskId < 0) return "no running task for " + pkg;
+            r.append("task ").append(taskId).append(": ");
+            Method rt = findMethod(atm, "resizeTask", 3);
+            if (rt != null) {
+                try {
+                    r.append("resize ").append(rt.invoke(atm, taskId, full, 0)).append("; ");
+                } catch (Throwable t) {
+                    r.append("resize failed; ");
+                }
+            }
+            try {
+                ActivityOptions o = ActivityOptions.makeBasic();
+                ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(o, 1);
+                Method start = atm.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class);
+                r.append("recents ").append(start.invoke(atm, taskId, o.toBundle())).append("; ");
+            } catch (Throwable t) {
+                r.append("recents failed; ");
+            }
+            Method swm = findMethod(atm, "setTaskWindowingMode", 3);
+            if (swm != null) {
+                try {
+                    swm.invoke(atm, taskId, 1, true);
+                    r.append("setMode ok");
+                } catch (Throwable t) {
+                    r.append("setMode failed");
+                }
+            }
+        } catch (Throwable t) {
+            r.append("failed: ").append(t.getCause() != null ? t.getCause() : t);
+        }
+        return r.toString();
     }
 
     private static Method findMethod(Object o, String name, int params) {

@@ -430,6 +430,31 @@ final class PowerHelper {
         });
     }
 
+    /** Back to full screen from a pop-up, leaving no half-height size behind. */
+    static void restoreTask(String pkg, Rect full, Done done) {
+        LINK.execute(() -> {
+            String r;
+            try {
+                if (!ready()) throw new IllegalStateException("helper not running");
+                synchronized (PowerHelper.class) {
+                    out.writeByte('R');
+                    out.writeUTF(pkg);
+                    out.writeInt(full.left);
+                    out.writeInt(full.top);
+                    out.writeInt(full.right);
+                    out.writeInt(full.bottom);
+                    out.flush();
+                    r = in.readUTF();
+                }
+            } catch (Exception e) {
+                dropLink();
+                r = "helper error: " + e.getMessage();
+            }
+            final String fr = r;
+            if (done != null) MAIN.post(() -> done.on(fr));
+        });
+    }
+
     /** Reconnect quietly (e.g. after FlexDuo restarts); start it again if allowed to. */
     static void wake(Context c) {
         final Context app = c.getApplicationContext();
