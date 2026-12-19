@@ -44,6 +44,8 @@ final class Prefs {
     static int leftPage(Context c) { return sp(c).getInt("leftPage", PAGE_PAD); }
     static float padSpeed(Context c) { return sp(c).getInt("padSpeed", 18) / 10f; }
     static boolean keepFocusOnTop(Context c) { return sp(c).getBoolean("keepFocusTop", true); }
+    /** Try to put media apps in a pop-up window over the top half (experimental). */
+    static boolean popupVideo(Context c) { return sp(c).getBoolean("popupVideo", true); }
 
     static void putInt(Context c, String k, int v) { sp(c).edit().putInt(k, v).apply(); }
     static void putBool(Context c, String k, boolean v) { sp(c).edit().putBoolean(k, v).apply(); }

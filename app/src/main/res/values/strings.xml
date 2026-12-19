@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">FlexDuo</string>
     <string name="panel_label">Flex panel</string>
-    <string name="a11y_desc">FlexDuo watches the hinge angle and which app is open, so that when you half-fold your Fold like a laptop it can move that app to the top half and show controls on the bottom half. It also runs the touchpad and the Back, Home, Recents and screenshot buttons. It does not read what is on your screen.</string>
+    <string name="a11y_desc">FlexDuo watches the hinge angle and which app is open, so that when you half-fold your Fold like a laptop it can move that app to the top half and show controls on the bottom half. It also runs the touchpad and the Back, Home, Recents and screenshot buttons. To check where a video app's window ended up it looks at which app owns each window, but it does not read or keep what is on your screen.</string>
 </resources>

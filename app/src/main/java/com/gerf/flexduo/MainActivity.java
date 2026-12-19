@@ -193,6 +193,10 @@ public class MainActivity extends Activity implements Posture.Listener {
                         "Media controls for every app"},
                 new int[]{Prefs.DP_KB_EXCEPT_MEDIA, Prefs.DP_KB_BROWSERS, Prefs.DP_MEDIA_ALL}, Prefs.defaultPanel(this),
                 v -> Prefs.putInt(this, "defPanel", v));
+        Switch popup = makeSwitch("Move video apps into a pop-up window over the top half (experimental), so full-screen "
+                + "video isn't half hidden by the panel", Prefs.popupVideo(this));
+        popup.setOnCheckedChangeListener((b, on) -> Prefs.putBool(this, "popupVideo", on));
+        beh.addView(popup);
         beh.addView(Ui.text(this, "The keyboard is split with the touchpad in the middle. Tap a text box in the top half, then "
                 + "type; the phone's own keyboard stays hidden while it's up. To pick a panel for one app, tap the keyboard "
                 + "button at the top of the panel, or set it in Apps.", 13, Ui.DIM, false));

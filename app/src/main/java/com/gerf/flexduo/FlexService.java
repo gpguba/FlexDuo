@@ -25,7 +25,10 @@ import android.view.View;
 import android.view.WindowManager;
 import android.text.InputType;
 import android.view.KeyEvent;
+import android.app.ActivityOptions;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -455,6 +458,11 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             showOverlayPanel();
             diag("Floating panel opened over " + pkg);
             rotationHint();
+            // Media apps centre full-screen video on the whole screen, so half of it ends up under
+            // the panel. Try putting the app in a pop-up window that covers just the top half.
+            if (Prefs.popupVideo(this) && !Prefs.keyboardPanel(this, pkg)) {
+                h.postDelayed(() -> tryTopPopup(pkg, my), 350);
+            }
             return;
         }
         attempting = true;
@@ -654,6 +662,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     void closePanel() {
         gen++;
         attempting = false;
+        restoreFromPopup();
         PanelActivity pa = FlexState.panelActivity;
         if (pa != null) pa.finishAndRemoveTask();
         removeOverlayPanel();
@@ -675,6 +684,94 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             hideCursorNow();
             releaseRotation();
         }
+    }
+
+    // ---------------------------------------------------------------- video apps: top-half pop-up
+
+    private static final int WINDOWING_MODE_FULLSCREEN = 1, WINDOWING_MODE_FREEFORM = 5;
+    private String poppedPkg;
+
+    /**
+     * Relaunch the app with launch bounds = top half and, if Android lets us, the freeform
+     * (pop-up) windowing mode. Then look at where its window actually went and log it.
+     */
+    private void tryTopPopup(final String pkg, final int my) {
+        if (my != gen) return;
+        Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (li == null) return;
+        final Rect before = appWindowBounds(pkg);
+        Rect s = screenBounds();
+        Rect top = new Rect(0, 0, s.width(), s.height() / 2);
+        ActivityOptions o = ActivityOptions.makeBasic();
+        o.setLaunchBounds(top);
+        boolean modeSet = setWindowingMode(o, WINDOWING_MODE_FREEFORM);
+        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(li, o.toBundle());
+        } catch (Exception ex) {
+            diag("Pop-up launch failed: " + ex.getMessage());
+            return;
+        }
+        final String how = modeSet ? "bounds + pop-up mode" : "bounds only (pop-up mode blocked)";
+        h.postDelayed(() -> {
+            if (my != gen) return;
+            Rect after = appWindowBounds(pkg);
+            boolean inTop = after != null && after.height() > 0 && after.bottom <= s.height() * 0.62f;
+            if (inTop) poppedPkg = pkg;
+            diag("Pop-up try (" + how + "): window " + shortRect(before) + " -> " + shortRect(after)
+                    + (inTop ? ", now in the top half" : ", still full screen"));
+        }, 1500);
+    }
+
+    /** Back to full screen when the panel goes away. */
+    private void restoreFromPopup() {
+        final String pkg = poppedPkg;
+        poppedPkg = null;
+        if (pkg == null) return;
+        Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (li == null) return;
+        ActivityOptions o = ActivityOptions.makeBasic();
+        boolean modeSet = setWindowingMode(o, WINDOWING_MODE_FULLSCREEN);
+        if (!modeSet) o.setLaunchBounds(screenBounds());
+        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(li, o.toBundle());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** ActivityOptions#setLaunchWindowingMode is hidden; Android may refuse it. */
+    private static boolean setWindowingMode(ActivityOptions o, int mode) {
+        try {
+            java.lang.reflect.Method m = ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class);
+            m.invoke(o, mode);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Where the app's window is on screen, from the accessibility window list. */
+    private Rect appWindowBounds(String pkg) {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null) continue;
+                CharSequence p = root.getPackageName();
+                if (p != null && pkg.equals(p.toString())) {
+                    Rect r = new Rect();
+                    w.getBoundsInScreen(r);
+                    return r;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String shortRect(Rect r) {
+        return r == null ? "?" : r.width() + "x" + r.height() + "@" + r.left + "," + r.top;
     }
 
     // ---------------------------------------------------------------- touchpad pointer + gestures
