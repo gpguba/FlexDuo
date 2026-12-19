@@ -1,0 +1,237 @@
+package com.gerf.flexduo;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.format.DateFormat;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.Date;
+
+/**
+ * The bottom-half panel. Wide layout: a page on the left (touchpad, notifications or clock),
+ * media and quick controls on the right. Narrow layout: one page at a time with five tabs.
+ */
+final class PanelView extends FrameLayout {
+    private static final int[] TAB_ICONS = {R.drawable.ic_touchpad, R.drawable.ic_bell, R.drawable.ic_clock,
+            R.drawable.ic_music, R.drawable.ic_tune};
+    private static final String[] TAB_NAMES = {"Touchpad", "Alerts", "Clock", "Media", "Controls"};
+
+    private final LinearLayout body;
+    private final LinearLayout rightCol;
+    private final FrameLayout pageHost;
+    private final LinearLayout tabs;
+    private final TextView time, date, hint;
+    private final NotifsView alerts;
+    private final ClockView clock;
+    private final MediaCard media;
+    private final ControlsView controls;
+    private final View[] pages;
+    private int page;
+    private boolean wide = true;
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private int ticks;
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            tick();
+            h.postDelayed(this, 500);
+        }
+    };
+
+    PanelView(Context c, boolean overlay) {
+        super(c);
+        setBackgroundColor(Ui.BG);
+        int p = Ui.dp(c, 10);
+        LinearLayout root = Ui.col(c);
+        root.setPadding(p, p, p, overlay ? Ui.dp(c, 20) : p);
+        addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        // Header: time, date, page tabs, close
+        LinearLayout header = Ui.row(c);
+        time = Ui.text(c, "", 20, Ui.TEXT, true);
+        date = Ui.text(c, "", 13, Ui.DIM, false);
+        date.setPadding(Ui.dp(c, 8), 0, 0, 0);
+        date.setSingleLine(true);
+        header.addView(time);
+        header.addView(date);
+        header.addView(new View(c), Ui.lp(0, 1, 1f));
+        tabs = Ui.row(c);
+        header.addView(tabs);
+        header.addView(Ui.gap(c, 8, 1));
+        header.addView(Ui.iconButton(c, R.drawable.ic_close, 36, Ui.CARD2, "Close panel", v -> closePanel()));
+        root.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 44)));
+
+        hint = Ui.text(c, "", 13, Ui.TEXT, false);
+        hint.setBackground(Ui.round(Ui.ACCENT_BG, Ui.dp(c, 10)));
+        hint.setPadding(p, Ui.dp(c, 6), p, Ui.dp(c, 6));
+        hint.setVisibility(GONE);
+        hint.setOnClickListener(v -> v.setVisibility(GONE));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Ui.dp(c, 6);
+        root.addView(hint, hlp);
+
+        body = new LinearLayout(c);
+        LinearLayout.LayoutParams blp = Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f);
+        blp.topMargin = Ui.dp(c, 8);
+        root.addView(body, blp);
+
+        pageHost = new FrameLayout(c);
+        rightCol = Ui.col(c);
+
+        alerts = new NotifsView(c);
+        clock = new ClockView(c);
+        media = new MediaCard(c);
+        controls = new ControlsView(c);
+        pages = new View[]{buildPadPage(c), alerts, clock, media, controls};
+        page = Prefs.leftPage(c);
+        if (page < 0 || page > Prefs.PAGE_CLOCK) page = Prefs.PAGE_PAD;
+        relayout(true);
+    }
+
+    /** Touchpad with page-up / page-down buttons on its right edge. */
+    private View buildPadPage(Context c) {
+        FrameLayout f = new FrameLayout(c);
+        f.addView(new TouchpadView(c), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        LinearLayout arrows = Ui.col(c);
+        arrows.addView(Ui.iconButton(c, R.drawable.ic_up, 38, Ui.CARD2, "Scroll up", v -> scroll(-1)));
+        arrows.addView(Ui.gap(c, 1, 8));
+        arrows.addView(Ui.iconButton(c, R.drawable.ic_down, 38, Ui.CARD2, "Scroll down", v -> scroll(1)));
+        LayoutParams alp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        alp.rightMargin = Ui.dp(c, 8);
+        f.addView(arrows, alp);
+        return f;
+    }
+
+    private void scroll(int dir) {
+        FlexService s = FlexState.service;
+        if (s != null) s.scrollPage(dir);
+    }
+
+    private void relayout(boolean w) {
+        wide = w;
+        Context c = getContext();
+        for (View v : pages) Ui.detach(v);
+        body.removeAllViews();
+        rightCol.removeAllViews();
+        pageHost.removeAllViews();
+        if (wide) {
+            body.setOrientation(LinearLayout.HORIZONTAL);
+            body.addView(pageHost, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.25f));
+            body.addView(Ui.gap(c, 10, 1));
+            body.addView(rightCol, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
+            rightCol.addView(media, Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f));
+            rightCol.addView(Ui.gap(c, 1, 8));
+            rightCol.addView(controls, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            if (page > Prefs.PAGE_CLOCK) page = Prefs.PAGE_PAD;
+        } else {
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.addView(pageHost, Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+        showPage(page);
+    }
+
+    private void showPage(int i) {
+        page = i;
+        pageHost.removeAllViews();
+        View v = pages[i];
+        Ui.detach(v);
+        pageHost.addView(v, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        buildTabs();
+        if (i == Prefs.PAGE_ALERTS) alerts.refresh();
+        if (i == Prefs.PAGE_CLOCK) clock.tick();
+    }
+
+    private void buildTabs() {
+        Context c = getContext();
+        tabs.removeAllViews();
+        int n = wide ? 3 : 5;
+        for (int i = 0; i < n; i++) {
+            final int idx = i;
+            boolean sel = i == page;
+            LinearLayout t = Ui.row(c);
+            t.setPadding(Ui.dp(c, 10), 0, Ui.dp(c, 12), 0);
+            t.setBackground(Ui.ripple(Ui.round(sel ? Ui.ACCENT_BG : Ui.CARD, Ui.dp(c, 18))));
+            ImageView ic = new ImageView(c);
+            ic.setImageResource(TAB_ICONS[i]);
+            ic.setImageTintList(ColorStateList.valueOf(sel ? Ui.ACCENT : Ui.DIM));
+            t.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18)));
+            if (sel || wide) {
+                TextView tv = Ui.text(c, TAB_NAMES[i], 13, sel ? Ui.TEXT : Ui.DIM, sel);
+                tv.setPadding(Ui.dp(c, 6), 0, 0, 0);
+                tv.setSingleLine(true);
+                t.addView(tv);
+            }
+            t.setContentDescription(TAB_NAMES[i]);
+            t.setOnClickListener(v -> showPage(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(c, 36));
+            lp.leftMargin = Ui.dp(c, 6);
+            tabs.addView(t, lp);
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int hh, int ow, int oh) {
+        super.onSizeChanged(w, hh, ow, oh);
+        final boolean nowWide = w >= Ui.dp(getContext(), 520);
+        final boolean showDate = w >= Ui.dp(getContext(), 600);
+        post(() -> {
+            date.setVisibility(showDate ? VISIBLE : GONE);
+            if (nowWide != wide) relayout(nowWide);
+        });
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        FlexState.panelView = this;
+        media.start();
+        alerts.start();
+        h.removeCallbacks(ticker);
+        h.post(ticker);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        h.removeCallbacks(ticker);
+        media.stop();
+        alerts.stop();
+        if (FlexState.panelView == this) FlexState.panelView = null;
+        super.onDetachedFromWindow();
+    }
+
+    private void tick() {
+        ticks++;
+        media.tick();
+        if (ticks % 2 == 1) {
+            Date now = new Date();
+            time.setText(DateFormat.getTimeFormat(getContext()).format(now));
+            date.setText(DateFormat.format("EEE d MMM", now));
+            clock.tick();
+            controls.tick();
+        }
+    }
+
+    void showHint(String s) {
+        hint.setText(s);
+        hint.setVisibility(VISIBLE);
+    }
+
+    private void closePanel() {
+        FlexService s = FlexState.service;
+        if (s != null) {
+            s.userClosedPanel();
+        } else if (getContext() instanceof Activity) {
+            ((Activity) getContext()).finishAndRemoveTask();
+        }
+    }
+}
