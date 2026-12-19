@@ -31,7 +31,7 @@ final class TouchpadView extends View {
 
     private float downX, downY, lastX, lastY, maxDist;
     private long downTime, dragStart;
-    private boolean two, armed, dragging, pressed;
+    private boolean two, armed, dragging, pressed, liveScrolled;
     private float twoX0, twoY0, twoX, twoY;
     private final float[] pts = new float[600];
     private int nPts;
@@ -119,6 +119,7 @@ final class TouchpadView extends View {
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (!dragging) {
                     two = true;
+                    liveScrolled = false;
                     armed = false;
                     removeCallbacks(arm);
                     twoX0 = twoX = avg(e, true);
@@ -129,8 +130,14 @@ final class TouchpadView extends View {
             case MotionEvent.ACTION_MOVE: {
                 if (two) {
                     if (e.getPointerCount() >= 2) {
-                        twoX = avg(e, true);
-                        twoY = avg(e, false);
+                        float nx = avg(e, true), ny = avg(e, false);
+                        // With the power helper running, scroll as the fingers move (mouse-wheel events).
+                        if (s != null && PowerHelper.ready()) {
+                            s.liveScroll(nx - twoX, ny - twoY);
+                            liveScrolled = true;
+                        }
+                        twoX = nx;
+                        twoY = ny;
                     }
                     return true;
                 }
@@ -160,7 +167,7 @@ final class TouchpadView extends View {
                 removeCallbacks(arm);
                 pressed = false;
                 if (s != null) {
-                    if (two) s.scrollAtCursor((twoX - twoX0) * 2.6f, (twoY - twoY0) * 2.6f);
+                    if (two && !liveScrolled) s.scrollAtCursor((twoX - twoX0) * 2.6f, (twoY - twoY0) * 2.6f);
                     else if (dragging) s.dragAlong(pts, nPts, e.getEventTime() - dragStart);
                     else if (armed) s.longPressAtCursor();
                     else if (maxDist < slop && e.getEventTime() - downTime < 350) s.tapAtCursor();

@@ -30,6 +30,16 @@ On a wide panel the left side shows the touchpad, notifications or clock (tabs a
 
 The settings screen shows the live hinge angle, whether the hinge reads as level (laptop) or upright (book), and what happened the last time the panel tried to open.
 
+## Power helper (built-in, like Shizuku)
+
+FlexDuo can give itself ADB-level access through the phone's own Wireless debugging, with no PC and no extra app. This makes two-finger scrolling live (sent as mouse-wheel events while your fingers move) and lets video apps move into a pop-up covering the top half.
+
+1. Turn on Developer options, then Wireless debugging (it needs Wi-Fi).
+2. In FlexDuo tap **Pair**, then in Wireless debugging tap **Pair device with pairing code** and type the 6-digit code into FlexDuo's notification. This is needed once.
+3. Tap **Start**. The helper keeps running until the phone restarts, even with Wireless debugging off. After the first start FlexDuo grants itself permission to switch Wireless debugging on for a moment, so it can start the helper again by itself after a restart (on Wi-Fi).
+
+How: FlexDuo pairs and connects with [libadb-android](https://github.com/MuntashirAkon/libadb-android), then runs `Helper` from its own APK with `app_process` as the shell user. The helper listens on 127.0.0.1 and only accepts FlexDuo's random token. It injects mouse-scroll events and moves tasks into pop-up mode with the same call the launcher uses.
+
 ## How it works
 
 - **Seated pose**: the hinge angle sensor gives how far the phone is open (default 55° to 150° counts as half-folded). Gravity along the hinge tells a level hinge (laptop) from an upright one (book), whichever half holds the accelerometer. The panel opens after the pose holds for about 0.6 s and closes about 0.9 s after it ends.

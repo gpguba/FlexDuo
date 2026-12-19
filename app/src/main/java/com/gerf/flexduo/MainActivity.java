@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.net.Uri;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,7 +34,8 @@ public class MainActivity extends Activity implements Posture.Listener {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Posture posture;
     private LinearLayout content;
-    private TextView accStatus, notifStatus, writeStatus, rotateStatus, live, appsSummary, angleLabel, speedLabel;
+    private TextView accStatus, notifStatus, writeStatus, rotateStatus, live, appsSummary, angleLabel, speedLabel,
+            helperStatus;
     private Button testBtn;
     private final Runnable liveTick = new Runnable() {
         @Override
@@ -128,6 +131,36 @@ public class MainActivity extends Activity implements Posture.Listener {
                 "The screen has to turn with the fold so the hinge runs across it. Turn on Auto rotate in Quick Settings, "
                         + "or long-press it and turn on rotating when partly folded.",
                 "Display", v -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+
+        // Power helper (built-in Shizuku-style ADB access)
+        LinearLayout ph = card("Power helper");
+        ph.addView(Ui.text(this, "Built-in ADB access through your phone's own Wireless debugging: no PC, no extra app. "
+                + "It makes two-finger scrolling live and lets video apps move into the top half. It keeps running "
+                + "until the phone restarts.", 13, Ui.DIM, false));
+        helperStatus = Ui.text(this, "", 14, Ui.TEXT, true);
+        helperStatus.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        ph.addView(helperStatus);
+        step(ph, "1. Wireless debugging",
+                "Turn on Developer options (About phone > Software information > tap Build number 7 times), "
+                        + "then turn on Wireless debugging. It needs Wi-Fi.",
+                "Open", v -> openDevOptions());
+        divider(ph);
+        step(ph, "2. Pair (once)",
+                "Tap Pair, then in Wireless debugging tap Pair device with pairing code, pull down the FlexDuo "
+                        + "notification and type the 6-digit code there.",
+                "Pair", v -> startPairing());
+        divider(ph);
+        step(ph, "3. Start",
+                "Starts the helper. After a restart FlexDuo starts it again by itself, switching Wireless debugging "
+                        + "on just for a moment (it needs Wi-Fi).",
+                "Start", v -> PowerHelper.start(this, r -> {
+                    Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+                    refreshStatus();
+                }));
+        Switch auto = makeSwitch("Start the helper automatically", Prefs.sp(this).getBoolean("helperAuto", true));
+        auto.setOnCheckedChangeListener((b, on) -> Prefs.putBool(this, "helperAuto", on));
+        ph.addView(auto);
+        ph.addView(smallButton("Stop the helper", v -> PowerHelper.stop(this)));
 
         // Live readout
         LinearLayout lc = card("Live status");
@@ -431,6 +464,12 @@ public class MainActivity extends Activity implements Posture.Listener {
         int sw = getResources().getConfiguration().smallestScreenWidthDp;
         sb.append("Screen: ").append(sw >= 520 ? "inner" : "cover").append(" (").append(sw).append(" dp)\n");
         sb.append("Service: ").append(FlexState.service != null ? "running" : "off").append('\n');
+        sb.append("Power helper: ").append(PowerHelper.status()).append('\n');
+        if (helperStatus != null) {
+            boolean up = PowerHelper.ready();
+            helperStatus.setText(up ? "✓ " + PowerHelper.status() : PowerHelper.status());
+            helperStatus.setTextColor(up ? Ui.GOOD : Ui.DIM);
+        }
         int lg = Prefs.lastGood(this);
         sb.append("Split method tried first: ").append(FlexService.methodName(lg)).append('\n');
         sb.append("Screen rotation now: ").append(getDisplay() == null ? "–" : getDisplay().getRotation() * 90).append("°\n");
@@ -456,6 +495,21 @@ public class MainActivity extends Activity implements Posture.Listener {
         }
         moveTaskToBack(true);
         h.postDelayed(s::openManual, 800);
+    }
+
+    private void openDevOptions() {
+        if (!open(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))) open(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
+    }
+
+    private void startPairing() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+        }
+        PowerHelper.startPairing(this);
+        Toast.makeText(this, "Now tap Pair device with pairing code, then enter the code in the FlexDuo notification",
+                Toast.LENGTH_LONG).show();
+        openDevOptions();
     }
 
     private void openAccessibility() {

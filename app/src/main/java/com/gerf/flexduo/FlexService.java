@@ -80,6 +80,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         loadSystemPackages();
         posture = new Posture(this, this);
         posture.start();
+        PowerHelper.wake(this);
         diag(posture.hasHinge() ? "Service started, hinge sensor found"
                 : "Service started, but this phone reports no hinge sensor");
     }
@@ -690,6 +691,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     private static final int WINDOWING_MODE_FULLSCREEN = 1, WINDOWING_MODE_FREEFORM = 5;
     private String poppedPkg;
+    private boolean poppedByHelper;
 
     /**
      * Relaunch the app with launch bounds = top half and, if Android lets us, the freeform
@@ -697,6 +699,23 @@ public class FlexService extends AccessibilityService implements Posture.Listene
      */
     private void tryTopPopup(final String pkg, final int my) {
         if (my != gen) return;
+        if (PowerHelper.ready()) {
+            final Rect before = appWindowBounds(pkg);
+            final Rect sb = screenBounds();
+            PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, new Rect(0, 0, sb.width(), sb.height() / 2), res ->
+                    h.postDelayed(() -> {
+                        if (my != gen) return;
+                        Rect after = appWindowBounds(pkg);
+                        boolean inTop = after != null && after.height() > 0 && after.bottom <= sb.height() * 0.62f;
+                        if (inTop) {
+                            poppedPkg = pkg;
+                            poppedByHelper = true;
+                        }
+                        diag("Pop-up via helper (" + res + "): window " + shortRect(before) + " -> " + shortRect(after)
+                                + (inTop ? ", now in the top half" : ", still full screen"));
+                    }, 1200));
+            return;
+        }
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
         if (li == null) return;
         final Rect before = appWindowBounds(pkg);
@@ -728,6 +747,11 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         final String pkg = poppedPkg;
         poppedPkg = null;
         if (pkg == null) return;
+        if (poppedByHelper) {
+            poppedByHelper = false;
+            PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, null, null);
+            return;
+        }
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
         if (li == null) return;
         ActivityOptions o = ActivityOptions.makeBasic();
@@ -889,6 +913,18 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         p.moveTo(sx, sy);
         p.lineTo(sx + dx, sy + dy);
         stroke(p, 320);
+    }
+
+    /**
+     * Live two-finger scroll through the power helper: fingers move up, the page moves up with them.
+     * One mouse-wheel step is about 64 dp, so pixels are converted to steps.
+     */
+    void liveScroll(float dx, float dy) {
+        Rect a = padArea();
+        float x = cx >= 0 ? cx : a.exactCenterX();
+        float y = cy >= 0 ? cy : a.exactCenterY();
+        float step = 64f * getResources().getDisplayMetrics().density / 1.6f;
+        PowerHelper.scroll(x, y, -dx / step, dy / step);
     }
 
     /** dir +1 shows more of what's below, -1 goes back up. */
