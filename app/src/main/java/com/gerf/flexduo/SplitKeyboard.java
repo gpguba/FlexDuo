@@ -23,7 +23,7 @@ import java.util.Locale;
  * accessibility service's input connection (Android 13+), while the phone's own keyboard is hidden.
  */
 final class SplitKeyboard {
-    static final int K_CHAR = 0, K_SHIFT = 1, K_BKSP = 2, K_ENTER = 3, K_SPACE = 4, K_SYM = 5, K_LEFT = 6, K_RIGHT = 7;
+    static final int K_CHAR = 0, K_SHIFT = 1, K_BKSP = 2, K_ENTER = 3, K_SPACE = 4, K_SYM = 5, K_LEFT = 6, K_RIGHT = 7, K_DEL = 8;
 
     static final class Key {
         final String text;
@@ -41,34 +41,47 @@ final class SplitKeyboard {
         return new Key(s, K_CHAR, 1f);
     }
 
-    // Each row adds up to 5 units so the halves line up. The number row is always there.
+    private static Key ch(String s, float w) {
+        return new Key(s, K_CHAR, w);
+    }
+
+    // Each row adds up to 5 units so the halves line up. Like a laptop keyboard, the top two rows
+    // are always there: shifted number symbols with Backspace top right, then the numbers with Del.
+    private static final Key[] L_SPEC = {ch("!"), ch("@"), ch("#"), ch("$"), ch("%")};
+    private static final Key[] R_SPEC = {ch("^", 0.8f), ch("&", 0.8f), ch("*", 0.8f), ch("(", 0.8f), ch(")", 0.8f),
+            new Key("", K_BKSP, 1f)};
     private static final Key[] L_NUM = {ch("1"), ch("2"), ch("3"), ch("4"), ch("5")};
-    private static final Key[] R_NUM = {ch("6"), ch("7"), ch("8"), ch("9"), ch("0")};
+    private static final Key[] R_NUM = {ch("6", 0.8f), ch("7", 0.8f), ch("8", 0.8f), ch("9", 0.8f), ch("0", 0.8f),
+            new Key("Del", K_DEL, 1f)};
     private static final Key[] R_BOTTOM = {new Key("space", K_SPACE, 2f), new Key("", K_LEFT, 0.75f),
             new Key("", K_RIGHT, 0.75f), new Key("", K_ENTER, 1.5f)};
     private static final Key[][] L_LET = {
+            L_SPEC,
             L_NUM,
             {ch("q"), ch("w"), ch("e"), ch("r"), ch("t")},
             {ch("a"), ch("s"), ch("d"), ch("f"), ch("g")},
             {new Key("", K_SHIFT, 1f), ch("z"), ch("x"), ch("c"), ch("v")},
             {new Key("#+=", K_SYM, 1.5f), ch(","), new Key("space", K_SPACE, 2.5f)}};
     private static final Key[][] R_LET = {
+            R_SPEC,
             R_NUM,
             {ch("y"), ch("u"), ch("i"), ch("o"), ch("p")},
             {ch("h"), ch("j"), ch("k"), ch("l"), ch("'")},
-            {ch("b"), ch("n"), ch("m"), ch("."), new Key("", K_BKSP, 1f)},
+            {ch("b"), ch("n"), ch("m"), ch("."), ch("?")},
             R_BOTTOM};
     private static final Key[][] L_SYM = {
+            L_SPEC,
             L_NUM,
-            {ch("@"), ch("#"), ch("$"), ch("%"), ch("&")},
-            {ch("-"), ch("+"), ch("("), ch(")"), ch("/")},
-            {ch("~"), ch("^"), ch("["), ch("]"), ch("\\")},
+            {ch("-"), ch("+"), ch("="), ch("_"), ch("/")},
+            {ch("~"), ch("`"), ch("["), ch("]"), ch("\\")},
+            {ch("<"), ch(">"), ch("{"), ch("}"), ch("|")},
             {new Key("ABC", K_SYM, 1.5f), ch(","), new Key("space", K_SPACE, 2.5f)}};
     private static final Key[][] R_SYM = {
+            R_SPEC,
             R_NUM,
-            {ch(":"), ch(";"), ch("\""), ch("="), ch("_")},
-            {ch("<"), ch(">"), ch("{"), ch("}"), ch("|")},
-            {ch("!"), ch("?"), ch("*"), ch("."), new Key("", K_BKSP, 1f)},
+            {ch(":"), ch(";"), ch("\""), ch("'"), ch("?")},
+            {ch("€"), ch("£"), ch("¥"), ch("°"), ch("•")},
+            {ch("¢"), ch("©"), ch("®"), ch("™"), ch("…")},
             R_BOTTOM};
 
     final Half left, right;
@@ -145,6 +158,9 @@ final class SplitKeyboard {
                 break;
             case K_BKSP:
                 key(s, KeyEvent.KEYCODE_DEL);
+                break;
+            case K_DEL:
+                key(s, KeyEvent.KEYCODE_FORWARD_DEL);
                 break;
             case K_LEFT:
                 key(s, KeyEvent.KEYCODE_DPAD_LEFT);
@@ -262,6 +278,11 @@ final class SplitKeyboard {
             return bestD < (14 * d) * (14 * d) ? best : null;
         }
 
+        /** Backspace, Del and the arrows act as soon as they're touched and repeat while held. */
+        private static boolean repeats(Key k) {
+            return k.type == K_BKSP || k.type == K_DEL || k.type == K_LEFT || k.type == K_RIGHT;
+        }
+
         private boolean isDown(Key k) {
             for (int i = 0; i < down.size(); i++) if (down.valueAt(i) == k) return true;
             return false;
@@ -305,6 +326,7 @@ final class SplitKeyboard {
                         drawText(c, k.text, r, Ui.DIM, 0.26f);
                         break;
                     case K_SYM:
+                    case K_DEL:
                         drawText(c, k.text, r, fg, 0.3f);
                         break;
                     default: {
@@ -341,7 +363,7 @@ final class SplitKeyboard {
                 if (k != null) {
                     down.put(e.getPointerId(idx), k);
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    if (k.type == K_BKSP || k.type == K_LEFT || k.type == K_RIGHT) {
+                    if (repeats(k)) {
                         kb.press(k); // these act at once and repeat while held
                         repeating = k;
                         h.removeCallbacks(repeat);
@@ -359,7 +381,7 @@ final class SplitKeyboard {
                     if (k == repeating) {
                         repeating = null;
                         h.removeCallbacks(repeat);
-                    } else if (k.type != K_BKSP && k.type != K_LEFT && k.type != K_RIGHT) {
+                    } else if (!repeats(k)) {
                         kb.press(k);
                     }
                 }
