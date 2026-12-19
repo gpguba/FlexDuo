@@ -248,6 +248,12 @@ public class MainActivity extends Activity implements Posture.Listener {
             updateSpeedLabel();
         }));
         updateSpeedLabel();
+        beh.addView(label("Touchpad click"));
+        radios(beh, new String[]{
+                        "Quick tap clicks",
+                        "Double tap clicks (fewest accidental clicks)"},
+                new int[]{Prefs.TAP_QUICK, Prefs.TAP_DOUBLE}, Prefs.tapMode(this),
+                v -> Prefs.putInt(this, "tapMode", v));
         Switch focus = makeSwitch("Back button and keyboard go to the top app", Prefs.keepFocusOnTop(this));
         focus.setOnCheckedChangeListener((b, on) -> Prefs.putBool(this, "keepFocusTop", on));
         beh.addView(focus);

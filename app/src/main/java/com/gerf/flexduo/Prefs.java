@@ -42,6 +42,9 @@ final class Prefs {
     static int method(Context c) { return sp(c).getInt("method", M_OVERLAY); }
     static int lastGood(Context c) { return sp(c).getInt("lastGood", M_STAGE); }
     static int leftPage(Context c) { return sp(c).getInt("leftPage", PAGE_PAD); }
+    static final int TAP_QUICK = 0, TAP_DOUBLE = 1;
+    /** How the touchpad clicks: a single quick tap, or a double tap (fewer accidental clicks). */
+    static int tapMode(Context c) { return sp(c).getInt("tapMode", TAP_QUICK); }
     static float padSpeed(Context c) { return sp(c).getInt("padSpeed", 18) / 10f; }
     static boolean keepFocusOnTop(Context c) { return sp(c).getBoolean("keepFocusTop", true); }
     /** Try to put media apps in a pop-up window over the top half (experimental). */

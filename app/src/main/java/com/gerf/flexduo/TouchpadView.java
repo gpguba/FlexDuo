@@ -14,14 +14,15 @@ import android.view.View;
 
 /**
  * Laptop-style touchpad for the app in the top half.
- * Slide = move pointer, tap = click, two-finger swipe = scroll (sent when you lift),
+ * Slide = move pointer, tap (or double tap, in settings) = click, two-finger swipe = scroll,
+ * a finger landing right after a scroll never clicks,
  * hold = long-press, hold then slide = drag.
  *
  * Android cancels any touch in progress when an accessibility service injects one, so every
  * gesture is sent to the top app after your finger lifts.
  */
 final class TouchpadView extends View {
-    private float d, slop; // not final: read by the long-press lambda below
+    private float d, slop, tapSlop; // not final: read by the long-press lambda below
     private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,6 +33,11 @@ final class TouchpadView extends View {
     private float downX, downY, lastX, lastY, maxDist;
     private long downTime, dragStart;
     private boolean two, armed, dragging, pressed, liveScrolled;
+    /** A finger that lands just after a two-finger scroll is the scroll ending, never a click. */
+    private boolean residual;
+    private long multiEnd = -10000, lastTapTime = -10000;
+    private float lastTapX, lastTapY;
+    private static final long AFTER_SCROLL_MS = 450, TAP_MS = 230, DOUBLE_MS = 380;
     private float twoX0, twoY0, twoX, twoY;
     private final float[] pts = new float[600];
     private int nPts;
@@ -41,7 +47,7 @@ final class TouchpadView extends View {
     private int hintW;
 
     private final Runnable arm = () -> {
-        if (!two && pressed && maxDist < slop) {
+        if (!two && !residual && pressed && maxDist < slop) {
             armed = true;
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             invalidate();
@@ -52,6 +58,7 @@ final class TouchpadView extends View {
         super(c);
         d = c.getResources().getDisplayMetrics().density;
         slop = 10 * d;
+        tapSlop = 6 * d;
         bg.setColor(Ui.CARD);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(1.2f * d);
@@ -80,7 +87,8 @@ final class TouchpadView extends View {
         }
         String txt = FlexState.service == null
                 ? "Turn on FlexDuo in Settings > Accessibility to use the touchpad"
-                : "Slide to move the pointer, tap to click\nTwo fingers to scroll, hold to long-press, hold then slide to drag";
+                : "Slide to move the pointer, " + (Prefs.tapMode(getContext()) == Prefs.TAP_DOUBLE ? "double tap" : "tap")
+                + " to click\nTwo fingers to scroll, hold to long-press, hold then slide to drag";
         int w = (int) (r.width() - 100 * d);
         if (w > 0 && (hintLayout == null || !txt.equals(hintText) || w != hintW)) {
             hintText = txt;
@@ -105,6 +113,7 @@ final class TouchpadView extends View {
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
                 downTime = e.getEventTime();
+                residual = downTime - multiEnd < AFTER_SCROLL_MS;
                 maxDist = 0;
                 two = false;
                 armed = false;
@@ -114,6 +123,11 @@ final class TouchpadView extends View {
                 postDelayed(arm, 420);
                 if (s != null) s.wakeCursor();
                 invalidate();
+                return true;
+
+            case MotionEvent.ACTION_POINTER_UP:
+                // One finger of a two-finger scroll lifted; the other may linger or bounce.
+                if (two) multiEnd = e.getEventTime();
                 return true;
 
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -169,9 +183,10 @@ final class TouchpadView extends View {
                 if (s != null) {
                     if (two && !liveScrolled) s.scrollAtCursor((twoX - twoX0) * 2.6f, (twoY - twoY0) * 2.6f);
                     else if (dragging) s.dragAlong(pts, nPts, e.getEventTime() - dragStart);
-                    else if (armed) s.longPressAtCursor();
-                    else if (maxDist < slop && e.getEventTime() - downTime < 350) s.tapAtCursor();
+                    else if (armed && !residual) s.longPressAtCursor();
+                    else if (!two && !residual && maxDist < tapSlop && e.getEventTime() - downTime < TAP_MS) onTap(s, e);
                 }
+                if (two) multiEnd = e.getEventTime();
                 two = false;
                 armed = false;
                 dragging = false;
@@ -190,6 +205,23 @@ final class TouchpadView extends View {
 
             default:
                 return true;
+        }
+    }
+
+    private void onTap(FlexService s, MotionEvent e) {
+        long t = e.getEventTime();
+        if (Prefs.tapMode(getContext()) == Prefs.TAP_QUICK) {
+            s.tapAtCursor();
+            return;
+        }
+        // Double tap: click only when a second tap comes quickly, close to the first.
+        if (t - lastTapTime < DOUBLE_MS && Math.hypot(e.getX() - lastTapX, e.getY() - lastTapY) < 40 * d) {
+            lastTapTime = -10000;
+            s.tapAtCursor();
+        } else {
+            lastTapTime = t;
+            lastTapX = e.getX();
+            lastTapY = e.getY();
         }
     }
 
