@@ -187,7 +187,8 @@ public class MainActivity extends Activity implements Posture.Listener {
         divider(beh);
 
         beh.addView(label("Keyboard panel"));
-        beh.addView(Ui.text(this, "Browsers get a split keyboard with the touchpad in the middle instead of media controls. "
+        beh.addView(Ui.text(this, "Every app gets a split keyboard with the touchpad in the middle, except media apps (YouTube, Netflix, "
+                + "Spotify and the like, or whatever is playing), which get media controls. "
                 + "Tap a text box in the top half, then type. The phone's own keyboard stays hidden while it's up. "
                 + "The keyboard button at the top of the panel switches any app between the keyboard and media panels, "
                 + "and FlexDuo remembers your choice for that app.", 13, Ui.DIM, false));
