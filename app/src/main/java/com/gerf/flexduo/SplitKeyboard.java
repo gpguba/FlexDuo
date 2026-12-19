@@ -45,29 +45,31 @@ final class SplitKeyboard {
         return new Key(s, K_CHAR, w);
     }
 
-    // Each row adds up to 5 units so the halves line up. Like a laptop keyboard, the top two rows
-    // are always there: shifted number symbols with Backspace top right, then the numbers with Del.
+    static final int SIDE_LEFT = 0, SIDE_RIGHT = 1, SIDE_SPACE = 2;
+
+    // Each row adds up to 5 units so the halves line up. The top two rows are always there:
+    // shifted number symbols, then the numbers with Del. Backspace sits after the dot, and one
+    // space bar runs under the touchpad.
     private static final Key[] L_SPEC = {ch("!"), ch("@"), ch("#"), ch("$"), ch("%")};
-    private static final Key[] R_SPEC = {ch("^", 0.8f), ch("&", 0.8f), ch("*", 0.8f), ch("(", 0.8f), ch(")", 0.8f),
-            new Key("", K_BKSP, 1f)};
+    private static final Key[] R_SPEC = {ch("^"), ch("&"), ch("*"), ch("("), ch(")")};
     private static final Key[] L_NUM = {ch("1"), ch("2"), ch("3"), ch("4"), ch("5")};
     private static final Key[] R_NUM = {ch("6", 0.8f), ch("7", 0.8f), ch("8", 0.8f), ch("9", 0.8f), ch("0", 0.8f),
             new Key("Del", K_DEL, 1f)};
-    private static final Key[] R_BOTTOM = {new Key("space", K_SPACE, 2f), new Key("", K_LEFT, 0.75f),
-            new Key("", K_RIGHT, 0.75f), new Key("", K_ENTER, 1.5f)};
+    private static final Key[] R_BOTTOM = {new Key("", K_LEFT, 1.25f), new Key("", K_RIGHT, 1.25f),
+            new Key("", K_ENTER, 2.5f)};
     private static final Key[][] L_LET = {
             L_SPEC,
             L_NUM,
             {ch("q"), ch("w"), ch("e"), ch("r"), ch("t")},
             {ch("a"), ch("s"), ch("d"), ch("f"), ch("g")},
             {new Key("", K_SHIFT, 1f), ch("z"), ch("x"), ch("c"), ch("v")},
-            {new Key("#+=", K_SYM, 1.5f), ch(","), new Key("space", K_SPACE, 2.5f)}};
+            {new Key("#+=", K_SYM, 2f), ch(",", 1.5f), ch("?", 1.5f)}};
     private static final Key[][] R_LET = {
             R_SPEC,
             R_NUM,
             {ch("y"), ch("u"), ch("i"), ch("o"), ch("p")},
             {ch("h"), ch("j"), ch("k"), ch("l"), ch("'")},
-            {ch("b"), ch("n"), ch("m"), ch("."), ch("?")},
+            {ch("b"), ch("n"), ch("m"), ch("."), new Key("", K_BKSP, 1f)},
             R_BOTTOM};
     private static final Key[][] L_SYM = {
             L_SPEC,
@@ -75,29 +77,32 @@ final class SplitKeyboard {
             {ch("-"), ch("+"), ch("="), ch("_"), ch("/")},
             {ch("~"), ch("`"), ch("["), ch("]"), ch("\\")},
             {ch("<"), ch(">"), ch("{"), ch("}"), ch("|")},
-            {new Key("ABC", K_SYM, 1.5f), ch(","), new Key("space", K_SPACE, 2.5f)}};
+            {new Key("ABC", K_SYM, 2f), ch(",", 1.5f), ch("?", 1.5f)}};
     private static final Key[][] R_SYM = {
             R_SPEC,
             R_NUM,
-            {ch(":"), ch(";"), ch("\""), ch("'"), ch("?")},
+            {ch(":"), ch(";"), ch("\""), ch("'"), ch("!")},
             {ch("€"), ch("£"), ch("¥"), ch("°"), ch("•")},
-            {ch("¢"), ch("©"), ch("®"), ch("™"), ch("…")},
+            {ch("¢"), ch("©"), ch("®"), ch("…"), new Key("", K_BKSP, 1f)},
             R_BOTTOM};
+    private static final Key[][] SPACE = {{new Key("space", K_SPACE, 5f)}};
 
-    final Half left, right;
+    final Half left, right, space;
     Runnable onNoField;
     boolean shift, caps, sym, ready;
     String enterLabel;
     private long lastShiftAt;
 
     SplitKeyboard(Context c) {
-        left = new Half(c, this, true);
-        right = new Half(c, this, false);
+        left = new Half(c, this, SIDE_LEFT);
+        right = new Half(c, this, SIDE_RIGHT);
+        space = new Half(c, this, SIDE_SPACE);
     }
 
-    Key[][] rows(boolean leftSide) {
-        if (sym) return leftSide ? L_SYM : R_SYM;
-        return leftSide ? L_LET : R_LET;
+    Key[][] rows(int side) {
+        if (side == SIDE_SPACE) return SPACE;
+        if (sym) return side == SIDE_LEFT ? L_SYM : R_SYM;
+        return side == SIDE_LEFT ? L_LET : R_LET;
     }
 
     /** Called by the panel twice a second: is a text box focused, and what does Enter do. */
@@ -119,6 +124,7 @@ final class SplitKeyboard {
     private void redraw() {
         left.relayoutKeys();
         right.relayoutKeys();
+        space.relayoutKeys();
     }
 
     void press(Key k) {
@@ -194,7 +200,7 @@ final class SplitKeyboard {
 
     static final class Half extends View {
         private final SplitKeyboard kb;
-        private final boolean leftSide;
+        private final int side;
         private final float d;
         private final Paint keyP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textP = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -213,10 +219,10 @@ final class SplitKeyboard {
             }
         };
 
-        Half(Context c, SplitKeyboard kb, boolean leftSide) {
+        Half(Context c, SplitKeyboard kb, int side) {
             super(c);
             this.kb = kb;
-            this.leftSide = leftSide;
+            this.side = side;
             d = c.getResources().getDisplayMetrics().density;
             textP.setTextAlign(Paint.Align.CENTER);
             icShift = icon(c, R.drawable.ic_shift);
@@ -225,7 +231,8 @@ final class SplitKeyboard {
             icLeft = icon(c, R.drawable.ic_left);
             icRight = icon(c, R.drawable.ic_right);
             setHapticFeedbackEnabled(true);
-            setContentDescription(leftSide ? "Keyboard, left half" : "Keyboard, right half");
+            setContentDescription(side == SIDE_LEFT ? "Keyboard, left half"
+                    : side == SIDE_RIGHT ? "Keyboard, right half" : "Space bar");
         }
 
         private static Drawable icon(Context c, int res) {
@@ -242,7 +249,7 @@ final class SplitKeyboard {
         void relayoutKeys() {
             keys.clear();
             rects.clear();
-            Key[][] rows = kb.rows(leftSide);
+            Key[][] rows = kb.rows(side);
             float gap = 6 * d;
             float rowH = (getHeight() - gap * (rows.length - 1)) / rows.length;
             for (int i = 0; i < rows.length; i++) {

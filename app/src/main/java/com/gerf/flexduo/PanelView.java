@@ -166,13 +166,19 @@ final class PanelView extends FrameLayout {
         for (View v : pages) Ui.detach(v);
         Ui.detach(kb.left);
         Ui.detach(kb.right);
+        Ui.detach(kb.space);
         body.removeAllViews();
         rightCol.removeAllViews();
         pageHost.removeAllViews();
         body.setOrientation(LinearLayout.HORIZONTAL);
         body.addView(kb.left, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.6f));
         body.addView(Ui.gap(c, 8, 1));
-        body.addView(padPage, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.15f));
+        // Middle column: touchpad with one space bar under it, level with the bottom key row.
+        LinearLayout mid = Ui.col(c);
+        mid.addView(padPage, Ui.lp(LayoutParams.MATCH_PARENT, 0, 5f));
+        mid.addView(Ui.gap(c, 1, 6));
+        mid.addView(kb.space, Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f));
+        body.addView(mid, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.15f));
         body.addView(Ui.gap(c, 8, 1));
         body.addView(kb.right, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.6f));
         buildTabs();
@@ -184,6 +190,7 @@ final class PanelView extends FrameLayout {
         for (View v : pages) Ui.detach(v);
         Ui.detach(kb.left);
         Ui.detach(kb.right);
+        Ui.detach(kb.space);
         body.removeAllViews();
         rightCol.removeAllViews();
         pageHost.removeAllViews();
