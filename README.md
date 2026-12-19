@@ -31,7 +31,9 @@ The settings screen shows the live hinge angle, whether the hinge reads as level
 ## How it works
 
 - **Seated pose**: the hinge angle sensor gives how far the phone is open (default 55° to 150° counts as half-folded). Gravity along the hinge tells a level hinge (laptop) from an upright one (book), whichever half holds the accelerometer. The panel opens after the pose holds for about 0.6 s and closes about 0.9 s after it ends.
-- **Split-screen**: Android doesn't let one app resize another, so FlexDuo asks One UI's split-screen to pair your app with the panel. *Auto* tries three ways (launch the panel next to the current app, have the panel reopen your app next to it, or the split-screen shortcut), checks which one worked and remembers it. If none work, the panel floats over the bottom half instead.
+- **Turning the screen**: the split has to run along the hinge, so the screen must turn with the fold. If auto-rotate doesn't turn it within about a second, FlexDuo turns it itself (an invisible overlay that asks for that orientation) and works out which way is up from gravity. If it ends up upside down, the panel's **Flip** button turns it round and FlexDuo remembers.
+- **Split-screen**: Android doesn't let one app resize another, so FlexDuo asks One UI's split-screen to pair your app with the panel. One UI puts the window that starts split-screen on top, so *Swap in* opens a placeholder, opens the panel beside it (panel below), then reopens your app in the placeholder's half. *Auto* tries Swap in, then Beside, Join and the split-screen shortcut, and remembers the first one that leaves the panel at the bottom. If none work, the panel floats over the bottom half instead.
+- **Which app**: only real app screens count as "the app you're using", so edge handles and pop-ups (One Hand Operation+, chat heads) don't get paired by mistake.
 - **Touchpad**: an accessibility service draws the pointer and sends taps and swipes to the top app. Android cancels a touch in progress when a service injects one, so each gesture is sent when you lift your finger.
 - **Per-app list**: switch flex mode off for apps where you don't want it.
 

@@ -3,7 +3,9 @@ package com.gerf.flexduo;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -19,6 +21,7 @@ import android.view.ContextThemeWrapper;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.Surface;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.InputMethodInfo;
@@ -27,6 +30,7 @@ import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -126,18 +130,39 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         CharSequence p = e.getPackageName();
         if (p == null) return;
         String pkg = p.toString();
+        CharSequence clsSeq = e.getClassName();
+        String cls = clsSeq == null ? "" : clsSeq.toString();
         if (pkg.equals(getPackageName())) {
-            CharSequence cls = e.getClassName();
-            String c = cls == null ? "" : cls.toString();
-            if (c.endsWith("MainActivity") || c.endsWith("AppsActivity")) curPkg = pkg;
+            if (cls.endsWith("MainActivity") || cls.endsWith("AppsActivity")) curPkg = pkg;
             return; // the panel and our overlays never count as "the app"
         }
         if (ignore.contains(pkg)) return;
+        // Only real app screens count: edge handles, pop-ups and overlays (One Hand Operation+,
+        // chat heads, dialogs) also send these events but aren't the app you're looking at.
+        if (!isActivity(pkg, cls)) return;
         curPkg = pkg;
         if (!launchers.contains(pkg)) {
             lastApp = pkg;
             if (panelShowing()) FlexState.topPkg = pkg;
         }
+    }
+
+    private final HashMap<String, Boolean> activityCache = new HashMap<>();
+
+    private boolean isActivity(String pkg, String cls) {
+        if (cls.isEmpty()) return false;
+        String k = pkg + "/" + cls;
+        Boolean b = activityCache.get(k);
+        if (b == null) {
+            try {
+                getPackageManager().getActivityInfo(new ComponentName(pkg, cls), 0);
+                b = true;
+            } catch (Exception ex) {
+                b = false;
+            }
+            activityCache.put(k, b);
+        }
+        return b;
     }
 
     String lastAppLabel() {
@@ -196,29 +221,171 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             diag("Seated, but " + pkg + " is switched off in the app list");
             return;
         }
-        openWhenRotated(pkg, 6);
+        diag("Seated with " + pkg);
+        openWhenRotated(pkg, 4);
     }
 
-    /** Auto-rotate turns the screen a moment after you fold; give it up to ~1.5 s before splitting. */
+    /** Give auto-rotate about a second to turn the screen; if it doesn't, turn it ourselves. */
     private void openWhenRotated(final String pkg, final int triesLeft) {
         if (committed != Posture.SEATED || panelShowing()) return;
-        boolean level = hingeLevelOnScreen();
-        if (level || triesLeft <= 0) {
-            rotationOff = !level;
+        if (hingeLevelOnScreen()) {
+            rotationOff = false;
             openPanel(pkg);
             return;
         }
-        h.postDelayed(() -> openWhenRotated(pkg, triesLeft - 1), 250);
+        if (triesLeft > 0) {
+            h.postDelayed(() -> openWhenRotated(pkg, triesLeft - 1), 250);
+            return;
+        }
+        forceRotation(seatedRotation());
+        waitForTurn(pkg, 6, false);
+    }
+
+    private void waitForTurn(final String pkg, final int triesLeft, final boolean retried) {
+        if (committed != Posture.SEATED || panelShowing()) return;
+        int cur = currentRotation();
+        if (cur == rotWanted) {
+            diag("Turned the screen to rotation " + cur);
+            rotationOff = false;
+            openPanel(pkg);
+            return;
+        }
+        boolean quarterWanted = rotWanted == Surface.ROTATION_90 || rotWanted == Surface.ROTATION_270;
+        if (!retried && quarterWanted && cur == (rotWanted + 2) % 4) {
+            // This phone counts landscape the other way round: remember that and ask again.
+            Prefs.putBool(this, "rotSwap", !Prefs.sp(this).getBoolean("rotSwap", false));
+            forceRotation(rotWanted);
+            h.postDelayed(() -> waitForTurn(pkg, 6, true), 250);
+            return;
+        }
+        if (triesLeft > 0) {
+            h.postDelayed(() -> waitForTurn(pkg, triesLeft - 1, retried), 250);
+            return;
+        }
+        if (hingeLevelOnScreen()) {
+            rotationOff = false; // turned, maybe upside down: the Flip button fixes that
+        } else {
+            diag("Couldn't turn the screen (still rotation " + cur + ")");
+            releaseRotation();
+            rotationOff = true;
+        }
+        openPanel(pkg);
     }
 
     /** True when the screen is turned so the hinge runs left-right across it. */
     private boolean hingeLevelOnScreen() {
-        DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-        Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
-        if (d == null) return true;
-        int r = d.getRotation();
+        int r = currentRotation();
         boolean quarter = r == Surface.ROTATION_90 || r == Surface.ROTATION_270;
         return Prefs.hingeAxis(this) == 1 ? quarter : !quarter;
+    }
+
+    private int currentRotation() {
+        DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+        return d == null ? Surface.ROTATION_0 : d.getRotation();
+    }
+
+    // ---------------------------------------------------------------- turning the screen ourselves
+
+    private View rotView;       // invisible 1 px overlay that asks for a screen orientation
+    private int rotWanted = -1; // Surface.ROTATION_* we asked for, or -1
+    private boolean upFromStanding;
+
+    /**
+     * Which way is up in laptop pose. Gravity sensor readings point up. If the half holding the
+     * sensor is the standing one, up is simply where gravity points across it. If that half is
+     * lying flat, up is towards the hinge, and which edge the hinge is on is learnt (and fixed by
+     * the Flip button).
+     */
+    private int seatedRotation() {
+        float[] g = posture.g;
+        boolean alongY = Prefs.hingeAxis(this) == 1;
+        float across = alongY ? g[0] : g[1];
+        int up;
+        if (posture.hasG && Math.abs(across) >= Math.abs(g[2]) * 0.8f) {
+            upFromStanding = true;
+            up = across > 0 ? 1 : -1;
+            if (Prefs.sp(this).getBoolean("standInvert", false)) up = -up;
+            Prefs.putInt(this, "hingeSide", -up);
+        } else {
+            upFromStanding = false;
+            up = Prefs.sp(this).getInt("hingeSide", 1) >= 0 ? 1 : -1;
+        }
+        if (alongY) return up > 0 ? Surface.ROTATION_90 : Surface.ROTATION_270;
+        return up > 0 ? Surface.ROTATION_0 : Surface.ROTATION_180;
+    }
+
+    private int orientationFor(int rot) {
+        Rect s = screenBounds();
+        int cur = currentRotation();
+        boolean curQuarter = cur == Surface.ROTATION_90 || cur == Surface.ROTATION_270;
+        boolean naturalPortrait = curQuarter ? s.width() > s.height() : s.height() > s.width();
+        boolean std = !Prefs.sp(this).getBoolean("rotSwap", false);
+        switch (rot) {
+            case Surface.ROTATION_0:
+                return naturalPortrait ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+            case Surface.ROTATION_180:
+                return naturalPortrait ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                        : ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+            case Surface.ROTATION_90:
+                if (naturalPortrait) return std ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        : ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+                return std ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            default:
+                if (naturalPortrait) return std ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                        : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+                return std ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
+        }
+    }
+
+    private void forceRotation(int rot) {
+        if (wm == null) return;
+        rotWanted = rot;
+        int o = orientationFor(rot);
+        try {
+            if (rotView == null) {
+                View v = new View(this);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.TOP | Gravity.START;
+                lp.screenOrientation = o;
+                wm.addView(v, lp);
+                rotView = v;
+            } else {
+                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) rotView.getLayoutParams();
+                lp.screenOrientation = o;
+                wm.updateViewLayout(rotView, lp);
+            }
+        } catch (Exception ex) {
+            diag("Couldn't ask for a screen turn: " + ex.getMessage());
+        }
+    }
+
+    private void releaseRotation() {
+        rotWanted = -1;
+        if (rotView == null) return;
+        try {
+            wm.removeView(rotView);
+        } catch (Exception ignored) {
+        }
+        rotView = null;
+    }
+
+    /** Panel's Flip button: turn the screen 180° and remember it for next time. */
+    void flipScreen() {
+        int cur = currentRotation();
+        if (rotWanted >= 0) {
+            if (upFromStanding) {
+                Prefs.putBool(this, "standInvert", !Prefs.sp(this).getBoolean("standInvert", false));
+            } else {
+                Prefs.putInt(this, "hingeSide", Prefs.sp(this).getInt("hingeSide", 1) >= 0 ? -1 : 1);
+            }
+        }
+        forceRotation((cur + 2) % 4);
+        diag("Flipped the screen to rotation " + rotWanted);
     }
 
     private void rotationHint() {
@@ -226,8 +393,8 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         rotationOff = false;
         h.postDelayed(() -> {
             PanelView pv = FlexState.panelView;
-            if (pv != null) pv.showHint("The screen didn't turn with the fold. If things look sideways, turn on Auto rotate "
-                    + "(long-press it in Quick Settings for the partly-folded option). Tap to hide.");
+            if (pv != null) pv.showHint("The screen didn't turn with the fold and FlexDuo couldn't turn it. Long-press Auto "
+                    + "rotate in Quick Settings and turn on rotating when partly folded. Tap to hide.");
         }, 600);
     }
 
@@ -289,11 +456,16 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         attempt(pkg, order, 0, my);
     }
 
-    /** Join and Toggle leave your app on top; Beside tends to put the panel on top, so it goes last. */
+    /**
+     * Swap-in puts your app on top. Beside is known to work on One UI but leaves the panel on top,
+     * so it's the fallback. Join and Toggle are kept for other phones.
+     */
     private static int[] orderStartingWith(int first) {
-        int[] all = {Prefs.M_JOIN, Prefs.M_TOGGLE, Prefs.M_BESIDE};
-        if (first < Prefs.M_JOIN || first > Prefs.M_TOGGLE) return all;
-        int[] o = new int[3];
+        int[] all = {Prefs.M_STAGE, Prefs.M_BESIDE, Prefs.M_JOIN, Prefs.M_TOGGLE};
+        boolean known = false;
+        for (int a : all) if (a == first) known = true;
+        if (!known) return all;
+        int[] o = new int[all.length];
         o[0] = first;
         int k = 1;
         for (int a : all) if (a != first) o[k++] = a;
@@ -302,6 +474,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     static String methodName(int m) {
         switch (m) {
+            case Prefs.M_STAGE: return "Swap in";
             case Prefs.M_JOIN: return "Join current app";
             case Prefs.M_BESIDE: return "Open app beside panel";
             case Prefs.M_TOGGLE: return "Toggle split-screen";
@@ -320,8 +493,19 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         final int m = order[i];
         final PanelActivity pa = FlexState.panelActivity;
         final boolean hadPanel = pa != null;
+        diag("Trying " + methodName(m));
         try {
             switch (m) {
+                case Prefs.M_STAGE:
+                    if (hadPanel) pa.finishAndRemoveTask();
+                    h.postDelayed(() -> {
+                        if (my != gen) return;
+                        Intent s = new Intent(this, SwapActivity.class);
+                        s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        s.putExtra(SwapActivity.EXTRA_PKG, pkg);
+                        startActivity(s);
+                    }, hadPanel ? 600 : 0);
+                    break;
                 case Prefs.M_JOIN:
                     // Close a full-screen panel left by an earlier try so the join is with your app.
                     if (hadPanel) pa.finishAndRemoveTask();
@@ -358,7 +542,16 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             PanelActivity p = FlexState.panelActivity;
             if (p != null && p.isInMultiWindowMode()) splitWorked(m, my);
             else attempt(pkg, order, i + 1, my);
-        }, m == Prefs.M_TOGGLE ? 3300 : (m == Prefs.M_JOIN && hadPanel ? 2300 : 1700));
+        }, checkDelay(m, hadPanel));
+    }
+
+    private static long checkDelay(int m, boolean hadPanel) {
+        switch (m) {
+            case Prefs.M_STAGE: return hadPanel ? 3600 : 3000;
+            case Prefs.M_TOGGLE: return 3300;
+            case Prefs.M_JOIN: return hadPanel ? 2300 : 1700;
+            default: return 1700;
+        }
     }
 
     private void startPanel(int extraFlags, String besidePkg) {
@@ -427,6 +620,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         if (pa != null) pa.finishAndRemoveTask();
         removeOverlayPanel();
         hideCursorNow();
+        releaseRotation();
     }
 
     /** The panel's X button or the tile. */
@@ -440,6 +634,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         if (!attempting && overlayPanel == null) {
             manual = false;
             hideCursorNow();
+            releaseRotation();
         }
     }
 
@@ -627,9 +822,17 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         return km != null && km.isKeyguardLocked();
     }
 
+    /** Keeps the last 10 events for the Live status card. */
     void diag(String s) {
-        String t = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
-        Prefs.putStr(this, "diag", t + "  " + s);
+        String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + s;
+        String old = Prefs.str(this, "diagLog");
+        StringBuilder sb = new StringBuilder(line);
+        if (!old.isEmpty()) {
+            String[] lines = old.split("\n");
+            for (int i = 0; i < Math.min(lines.length, 9); i++) sb.append('\n').append(lines[i]);
+        }
+        Prefs.putStr(this, "diagLog", sb.toString());
+        Prefs.putStr(this, "diag", line);
     }
 
     private void toast(String s) {

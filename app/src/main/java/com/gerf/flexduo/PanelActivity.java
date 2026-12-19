@@ -73,7 +73,7 @@ public class PanelActivity extends Activity {
     }
 
     void showSwapHint() {
-        panel.showHint("The panel landed on top. Tap the handle between the two apps and choose the switch option to flip them. Tap to hide.");
+        panel.showHint("The panel landed on top. Tap the handle between the two apps and choose the option that switches the two windows. Tap to hide.");
     }
 
     @Override

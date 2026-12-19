@@ -9,7 +9,7 @@ import java.util.Set;
 /** All settings live in one SharedPreferences file. */
 final class Prefs {
     // How the panel gets the app into the top half
-    static final int M_AUTO = 0, M_JOIN = 1, M_BESIDE = 2, M_TOGGLE = 3, M_OVERLAY = 4;
+    static final int M_AUTO = 0, M_JOIN = 1, M_BESIDE = 2, M_TOGGLE = 3, M_OVERLAY = 4, M_STAGE = 5;
     // Panel pages
     static final int PAGE_PAD = 0, PAGE_ALERTS = 1, PAGE_CLOCK = 2, PAGE_MEDIA = 3, PAGE_CONTROLS = 4;
 
@@ -28,7 +28,7 @@ final class Prefs {
     /** 1 = hinge runs along the sensor Y axis (Samsung book folds), 0 = X axis. */
     static int hingeAxis(Context c) { return sp(c).getInt("hingeAxis", 1); }
     static int method(Context c) { return sp(c).getInt("method", M_AUTO); }
-    static int lastGood(Context c) { return sp(c).getInt("lastGood", M_JOIN); }
+    static int lastGood(Context c) { return sp(c).getInt("lastGood", M_STAGE); }
     static int leftPage(Context c) { return sp(c).getInt("leftPage", PAGE_PAD); }
     static float padSpeed(Context c) { return sp(c).getInt("padSpeed", 18) / 10f; }
     static boolean keepFocusOnTop(Context c) { return sp(c).getBoolean("keepFocusTop", true); }

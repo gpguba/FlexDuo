@@ -133,7 +133,9 @@ public class MainActivity extends Activity implements Posture.Listener {
         LinearLayout lc = card("Live status");
         live = Ui.text(this, "", 14, Ui.TEXT, false);
         live.setLineSpacing(0, 1.25f);
+        live.setTextIsSelectable(true);
         lc.addView(live);
+        lc.addView(smallButton("Copy status", v -> copyEvents()));
 
         // Try it
         LinearLayout test = card("Try it");
@@ -157,12 +159,14 @@ public class MainActivity extends Activity implements Posture.Listener {
 
         beh.addView(label("How your app gets into the top half"));
         String[] methods = {
-                "Auto: tries each way and remembers the one that works (recommended)",
+                "Auto: tries each way and remembers the one that puts the panel at the bottom (recommended)",
+                "Swap in: a placeholder opens the panel below it, then your app takes the placeholder's place",
+                "Beside: panel opens, then reopens your app next to it (panel may land on top)",
                 "Join: panel opens next to the app you're using",
-                "Beside: panel opens, then reopens your app next to it",
                 "Toggle: uses Android's split-screen shortcut",
                 "Floating panel: no split-screen, the panel covers the bottom half"};
-        radios(beh, methods, Prefs.method(this), i -> Prefs.putInt(this, "method", i));
+        int[] methodValues = {Prefs.M_AUTO, Prefs.M_STAGE, Prefs.M_BESIDE, Prefs.M_JOIN, Prefs.M_TOGGLE, Prefs.M_OVERLAY};
+        radios(beh, methods, methodValues, Prefs.method(this), v -> Prefs.putInt(this, "method", v));
         divider(beh);
 
         angleLabel = label("");
@@ -182,8 +186,9 @@ public class MainActivity extends Activity implements Posture.Listener {
         divider(beh);
 
         beh.addView(label("Left side of the panel shows"));
-        radios(beh, new String[]{"Touchpad", "Notifications", "Clock"}, Prefs.leftPage(this),
-                i -> Prefs.putInt(this, "leftPage", i));
+        radios(beh, new String[]{"Touchpad", "Notifications", "Clock"},
+                new int[]{Prefs.PAGE_PAD, Prefs.PAGE_ALERTS, Prefs.PAGE_CLOCK}, Prefs.leftPage(this),
+                v -> Prefs.putInt(this, "leftPage", v));
         divider(beh);
 
         speedLabel = label("");
@@ -200,7 +205,12 @@ public class MainActivity extends Activity implements Posture.Listener {
 
         beh.addView(label("Hinge direction (only change this if laptop pose isn't recognised)"));
         radios(beh, new String[]{"Short side of the sensor", "Long side of the sensor (default)"},
-                Prefs.hingeAxis(this), i -> Prefs.putInt(this, "hingeAxis", i));
+                new int[]{0, 1}, Prefs.hingeAxis(this), v -> Prefs.putInt(this, "hingeAxis", v));
+        Button resetTurn = smallButton("Reset screen-turn learning", v -> {
+            Prefs.sp(this).edit().remove("hingeSide").remove("standInvert").remove("rotSwap").remove("lastGood").apply();
+            Toast.makeText(this, "Cleared. FlexDuo will work it out again next time you fold.", Toast.LENGTH_SHORT).show();
+        });
+        beh.addView(resetTurn);
 
         // About
         LinearLayout about = card("How it works");
@@ -302,7 +312,7 @@ public class MainActivity extends Activity implements Posture.Listener {
         void on(int v);
     }
 
-    private void radios(LinearLayout parent, String[] labels, int selected, IntPick pick) {
+    private void radios(LinearLayout parent, String[] labels, int[] values, int selected, IntPick pick) {
         RadioGroup g = new RadioGroup(this);
         for (int i = 0; i < labels.length; i++) {
             RadioButton rb = new RadioButton(this);
@@ -312,9 +322,9 @@ public class MainActivity extends Activity implements Posture.Listener {
             rb.setTextSize(14);
             rb.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
             rb.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), 0, Ui.dp(this, 6));
-            rb.setTag(i);
+            rb.setTag(values[i]);
             g.addView(rb);
-            if (i == selected) rb.setChecked(true);
+            if (values[i] == selected) rb.setChecked(true);
         }
         g.setOnCheckedChangeListener((group, id) -> {
             View v = group.findViewById(id);
@@ -404,10 +414,18 @@ public class MainActivity extends Activity implements Posture.Listener {
         sb.append("Screen: ").append(sw >= 520 ? "inner" : "cover").append(" (").append(sw).append(" dp)\n");
         sb.append("Service: ").append(FlexState.service != null ? "running" : "off").append('\n');
         int lg = Prefs.lastGood(this);
-        sb.append("Split method that last worked: ").append(FlexService.methodName(lg)).append('\n');
-        String d = Prefs.str(this, "diag");
-        sb.append("Last event: ").append(d.isEmpty() ? "–" : d);
+        sb.append("Split method tried first: ").append(FlexService.methodName(lg)).append('\n');
+        sb.append("Screen rotation now: ").append(getDisplay() == null ? "–" : getDisplay().getRotation() * 90).append("°\n");
+        String d = Prefs.str(this, "diagLog");
+        sb.append("\nRecent events (newest first):\n").append(d.isEmpty() ? "–" : d);
         live.setText(sb);
+    }
+
+    private void copyEvents() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm == null) return;
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("FlexDuo status", live.getText()));
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
     }
 
     // ------------------------------------------------------------ actions

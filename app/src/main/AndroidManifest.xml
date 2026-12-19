@@ -49,6 +49,14 @@
             android:resizeableActivity="true"
             android:taskAffinity="com.gerf.flexduo.panel" />
 
+        <activity
+            android:name=".SwapActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|density|uiMode"
+            android:exported="false"
+            android:label="@string/panel_label"
+            android:resizeableActivity="true"
+            android:taskAffinity="com.gerf.flexduo.swap" />
+
         <service
             android:name=".FlexService"
             android:exported="true"

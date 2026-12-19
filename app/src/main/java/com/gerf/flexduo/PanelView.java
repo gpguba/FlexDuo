@@ -9,6 +9,7 @@ import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -63,10 +64,19 @@ final class PanelView extends FrameLayout {
         date.setSingleLine(true);
         header.addView(time);
         header.addView(date);
-        header.addView(new View(c), Ui.lp(0, 1, 1f));
+        HorizontalScrollView tabScroll = new HorizontalScrollView(c);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setFillViewport(true);
         tabs = Ui.row(c);
-        header.addView(tabs);
+        tabs.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        tabScroll.addView(tabs, new HorizontalScrollView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        header.addView(tabScroll, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
         header.addView(Ui.gap(c, 8, 1));
+        header.addView(Ui.iconButton(c, R.drawable.ic_flip, 36, Ui.CARD2, "Flip the screen", v -> {
+            FlexService s = FlexState.service;
+            if (s != null) s.flipScreen();
+        }));
+        header.addView(Ui.gap(c, 6, 1));
         header.addView(Ui.iconButton(c, R.drawable.ic_close, 36, Ui.CARD2, "Close panel", v -> closePanel()));
         root.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 44)));
 
@@ -183,9 +193,11 @@ final class PanelView extends FrameLayout {
     protected void onSizeChanged(int w, int hh, int ow, int oh) {
         super.onSizeChanged(w, hh, ow, oh);
         final boolean nowWide = w >= Ui.dp(getContext(), 520);
-        final boolean showDate = w >= Ui.dp(getContext(), 600);
+        final boolean showDate = w >= Ui.dp(getContext(), 700);
+        final boolean showTime = w >= Ui.dp(getContext(), 440);
         post(() -> {
             date.setVisibility(showDate ? VISIBLE : GONE);
+            time.setVisibility(showTime ? VISIBLE : GONE);
             if (nowWide != wide) relayout(nowWide);
         });
     }
