@@ -129,13 +129,15 @@ final class PowerHelper {
             try {
                 AdbManager.get(app).pair(host, fport, code);
                 Prefs.putBool(app, "adbPaired", true);
+                log(app, "Helper: paired");
                 stopPairDiscovery();
                 setStatus("Paired. Starting the helper...");
                 MAIN.post(() -> notifyPair(app, "Paired. Starting the helper..."));
                 String r = startBlocking(app);
                 MAIN.post(() -> notifyPair(app, r));
             } catch (Throwable e) {
-                setStatus("Pairing failed: " + e.getMessage());
+                setStatus("Pairing failed: " + e);
+                log(app, "Helper: pairing failed: " + e);
                 MAIN.post(() -> notifyPair(app, "Pairing failed (" + e.getMessage() + "). Open the dialog again and retry."));
             }
         });
@@ -182,50 +184,86 @@ final class PowerHelper {
         });
     }
 
+    private static final String LOG = "/data/local/tmp/flexduo_helper.log";
+
     private static String startBlocking(Context app) {
         busy = true;
         try {
-            if (linkUp(app)) return setAndGet("Running");
-            if (!paired(app)) return setAndGet("Not paired yet: tap Pair first");
+            if (linkUp(app)) return setAndGet(app, "Running");
+            if (!paired(app)) return setAndGet(app, "Not paired yet: tap Pair first");
             boolean turnedOn = false;
             if (canWriteSecure(app) && Settings.Global.getInt(app.getContentResolver(), "adb_wifi_enabled", 0) == 0) {
                 // We were granted this the first time; switch Wireless debugging on just for the start.
                 Settings.Global.putInt(app.getContentResolver(), "adb_wifi_enabled", 1);
                 turnedOn = true;
+                log(app, "Helper: switched Wireless debugging on");
                 Thread.sleep(2500);
             }
             setStatus("Connecting to wireless debugging...");
             AdbManager m = AdbManager.get(app);
             if (!m.isConnected()) {
-                if (!m.connectTls(app, 12000)) return setAndGet("Couldn't connect: is Wireless debugging on, with Wi-Fi?");
+                try {
+                    if (!m.connectTls(app, 12000)) {
+                        return setAndGet(app, "Couldn't connect: is Wireless debugging on, with Wi-Fi?");
+                    }
+                } catch (io.github.muntashirakon.adb.AdbPairingRequiredException e) {
+                    Prefs.putBool(app, "adbPaired", false);
+                    return setAndGet(app, "Wireless debugging wants pairing again: tap Pair");
+                }
             }
+            log(app, "Helper: connected to wireless debugging");
             int port = 20000 + new SecureRandom().nextInt(30000);
             String token = randomToken();
             Prefs.putInt(app, "helperPort", port);
             Prefs.putStr(app, "helperToken", token);
             String apk = app.getApplicationInfo().sourceDir;
-            String helper = "app_process /system/bin --nice-name=flexduo_helper com.gerf.flexduo.Helper " + port + " " + token;
-            String cmd = "export CLASSPATH=" + apk + "; (if command -v setsid >/dev/null 2>&1; then setsid nohup "
-                    + helper + "; else nohup " + helper + "; fi) </dev/null >/dev/null 2>&1 &";
-            shell(m, cmd);
+            String run = "app_process /system/bin --nice-name=flexduo_helper com.gerf.flexduo.Helper " + port + " " + token;
+            String cmd = "export CLASSPATH='" + apk + "'; echo \"start $(date)\" > " + LOG + "; "
+                    + "(setsid nohup " + run + " || nohup " + run + ") </dev/null >>" + LOG + " 2>&1 &";
+            String o1 = shell(m, cmd, 4000);
+            if (!o1.trim().isEmpty()) log(app, "Helper start said: " + clip(o1));
             if (!canWriteSecure(app)) {
-                shell(m, "pm grant " + app.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS");
+                shell(m, "pm grant " + app.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS", 4000);
             }
-            for (int i = 0; i < 20 && !linkUp(app); i++) Thread.sleep(250);
+            for (int i = 0; i < 24 && !linkUp(app); i++) Thread.sleep(250);
+            if (!ready()) {
+                // Find out why: the helper's own output and whether it is running at all.
+                String why = shell(m, "cat " + LOG + "; echo ---; ps -A | grep flexduo", 4000);
+                if (turnedOn) Settings.Global.putInt(app.getContentResolver(), "adb_wifi_enabled", 0);
+                return setAndGet(app, "Helper didn't start: " + clip(why));
+            }
             if (turnedOn) Settings.Global.putInt(app.getContentResolver(), "adb_wifi_enabled", 0);
-            if (!ready()) return setAndGet("Helper didn't start");
             MAIN.post(() -> clearNotification(app));
-            return setAndGet("Running");
+            return setAndGet(app, "Running");
         } catch (Throwable e) {
-            return setAndGet("Couldn't start: " + e.getMessage());
+            return setAndGet(app, "Couldn't start: " + e);
         } finally {
             busy = false;
         }
     }
 
-    private static String setAndGet(String s) {
+    private static String setAndGet(Context app, String s) {
         setStatus(s);
+        log(app, "Helper: " + s);
         return s;
+    }
+
+    private static String clip(String s) {
+        String t = s.replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        return t.length() > 420 ? t.substring(t.length() - 420) : t;
+    }
+
+    /** Same event log as the service, so Copy status shows each setup step. */
+    static void log(Context app, String s) {
+        String line = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date()) + "  " + s;
+        String old = Prefs.str(app, "diagLog");
+        StringBuilder sb = new StringBuilder(line);
+        if (!old.isEmpty()) {
+            String[] lines = old.split("\n");
+            for (int i = 0; i < Math.min(lines.length, 9); i++) sb.append('\n').append(lines[i]);
+        }
+        Prefs.putStr(app, "diagLog", sb.toString());
+        Prefs.putStr(app, "diag", line);
     }
 
     private static boolean canWriteSecure(Context c) {
@@ -240,16 +278,24 @@ final class PowerHelper {
         return sb.toString();
     }
 
-    /** Run one command through the ADB shell and wait for it to finish. */
-    private static void shell(AdbManager m, String cmd) throws Exception {
+    /** Run one command through the ADB shell; returns what it printed (waits up to waitMs). */
+    private static String shell(AdbManager m, String cmd, long waitMs) throws Exception {
         AdbStream st = m.openStream("shell:" + cmd);
         InputStream is = st.openInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
         byte[] buf = new byte[1024];
-        long until = System.currentTimeMillis() + 5000;
+        long until = System.currentTimeMillis() + waitMs;
         try {
             while (System.currentTimeMillis() < until) {
-                int n = is.read(buf);
-                if (n < 0) break;
+                if (is.available() > 0) {
+                    int n = is.read(buf);
+                    if (n < 0) break;
+                    bo.write(buf, 0, n);
+                } else if (st.isClosed()) {
+                    break;
+                } else {
+                    Thread.sleep(50);
+                }
             }
         } catch (Exception ignored) {
         } finally {
@@ -258,6 +304,7 @@ final class PowerHelper {
             } catch (Exception ignored) {
             }
         }
+        return bo.toString("UTF-8");
     }
 
     /** Open (or check) the socket to a running helper. */
