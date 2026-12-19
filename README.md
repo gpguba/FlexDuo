@@ -17,6 +17,8 @@ Every push to `main` builds a new APK with GitHub Actions and publishes it as a 
 - **Quick controls**: volume and brightness sliders, plus Back, Home, Recents and Screenshot.
 - **Clock and notifications**: big clock with battery and next alarm, and a notification list (tap to open, X to dismiss).
 
+- **Keyboard panel (browsers)**: a two-thumb split keyboard with the touchpad in the middle, instead of media controls. Tap a text box in the top half and type; Enter does Go / Search / Send. The phone's own keyboard stays hidden while it's up. The keyboard button at the top of the panel switches any app between the keyboard and media panels, remembered per app. Needs Android 13 or later.
+
 On a wide panel the left side shows the touchpad, notifications or clock (tabs at the top), and media and quick controls sit on the right. On a narrow panel every section gets its own tab.
 
 ## Setup on the phone

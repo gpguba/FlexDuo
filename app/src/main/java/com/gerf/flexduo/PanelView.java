@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -17,8 +18,11 @@ import android.widget.TextView;
 import java.util.Date;
 
 /**
- * The bottom-half panel. Wide layout: a page on the left (touchpad, notifications or clock),
- * media and quick controls on the right. Narrow layout: one page at a time with five tabs.
+ * The bottom-half panel, in one of two layouts:
+ * - Media: a page on the left (touchpad, notifications or clock), media and quick controls on the
+ *   right. Narrow screens get one page at a time with five tabs.
+ * - Keyboard (browsers by default): split keyboard with the touchpad in the middle.
+ * The keyboard button in the header switches layouts and is remembered per app.
  */
 final class PanelView extends FrameLayout {
     private static final int[] TAB_ICONS = {R.drawable.ic_touchpad, R.drawable.ic_bell, R.drawable.ic_clock,
@@ -30,13 +34,17 @@ final class PanelView extends FrameLayout {
     private final FrameLayout pageHost;
     private final LinearLayout tabs;
     private final TextView time, date, hint;
+    private final ImageButton modeBtn;
     private final NotifsView alerts;
     private final ClockView clock;
     private final MediaCard media;
     private final ControlsView controls;
+    private final SplitKeyboard kb;
+    private final View padPage;
     private final View[] pages;
     private int page;
     private boolean wide = true;
+    private boolean kbMode;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private int ticks;
@@ -56,7 +64,7 @@ final class PanelView extends FrameLayout {
         root.setPadding(p, p, p, overlay ? Ui.dp(c, 20) : p);
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // Header: time, date, page tabs, close
+        // Header: time, date, page tabs, keyboard/media switch, flip, close
         LinearLayout header = Ui.row(c);
         time = Ui.text(c, "", 20, Ui.TEXT, true);
         date = Ui.text(c, "", 13, Ui.DIM, false);
@@ -72,6 +80,9 @@ final class PanelView extends FrameLayout {
         tabScroll.addView(tabs, new HorizontalScrollView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         header.addView(tabScroll, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
         header.addView(Ui.gap(c, 8, 1));
+        modeBtn = Ui.iconButton(c, R.drawable.ic_keyboard, 36, Ui.CARD2, "Switch keyboard or media panel", v -> toggleMode());
+        header.addView(modeBtn);
+        header.addView(Ui.gap(c, 6, 1));
         header.addView(Ui.iconButton(c, R.drawable.ic_flip, 36, Ui.CARD2, "Flip the screen", v -> {
             FlexService s = FlexState.service;
             if (s != null) s.flipScreen();
@@ -101,10 +112,15 @@ final class PanelView extends FrameLayout {
         clock = new ClockView(c);
         media = new MediaCard(c);
         controls = new ControlsView(c);
-        pages = new View[]{buildPadPage(c), alerts, clock, media, controls};
+        kb = new SplitKeyboard(c);
+        kb.onNoField = () -> showHint("Tap a text box in the top half first (with your finger or the touchpad), then type. "
+                + "Tap to hide.");
+        padPage = buildPadPage(c);
+        pages = new View[]{padPage, alerts, clock, media, controls};
         page = Prefs.leftPage(c);
         if (page < 0 || page > Prefs.PAGE_CLOCK) page = Prefs.PAGE_PAD;
-        relayout(true);
+        kbMode = Prefs.keyboardPanel(c, FlexState.topPkg);
+        applyMode();
     }
 
     /** Touchpad with page-up / page-down buttons on its right edge. */
@@ -127,10 +143,47 @@ final class PanelView extends FrameLayout {
         if (s != null) s.scrollPage(dir);
     }
 
+    // ------------------------------------------------------------ layouts
+
+    private void applyMode() {
+        modeBtn.setImageResource(kbMode ? R.drawable.ic_tune : R.drawable.ic_keyboard);
+        modeBtn.setContentDescription(kbMode ? "Switch to the media panel" : "Switch to the keyboard panel");
+        if (kbMode) layoutKeyboard();
+        else relayout(wide);
+        FlexService s = FlexState.service;
+        if (s != null && isAttachedToWindow()) s.setSystemKeyboardHidden(kbMode);
+    }
+
+    private void toggleMode() {
+        kbMode = !kbMode;
+        if (FlexState.topPkg != null) Prefs.setKeyboardPanel(getContext(), FlexState.topPkg, kbMode);
+        applyMode();
+    }
+
+    /** Left keys | touchpad | right keys. */
+    private void layoutKeyboard() {
+        Context c = getContext();
+        for (View v : pages) Ui.detach(v);
+        Ui.detach(kb.left);
+        Ui.detach(kb.right);
+        body.removeAllViews();
+        rightCol.removeAllViews();
+        pageHost.removeAllViews();
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(kb.left, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.6f));
+        body.addView(Ui.gap(c, 8, 1));
+        body.addView(padPage, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.15f));
+        body.addView(Ui.gap(c, 8, 1));
+        body.addView(kb.right, Ui.lp(0, LayoutParams.MATCH_PARENT, 1.6f));
+        buildTabs();
+    }
+
     private void relayout(boolean w) {
         wide = w;
         Context c = getContext();
         for (View v : pages) Ui.detach(v);
+        Ui.detach(kb.left);
+        Ui.detach(kb.right);
         body.removeAllViews();
         rightCol.removeAllViews();
         pageHost.removeAllViews();
@@ -151,6 +204,7 @@ final class PanelView extends FrameLayout {
     }
 
     private void showPage(int i) {
+        if (kbMode) return;
         page = i;
         pageHost.removeAllViews();
         View v = pages[i];
@@ -164,6 +218,7 @@ final class PanelView extends FrameLayout {
     private void buildTabs() {
         Context c = getContext();
         tabs.removeAllViews();
+        if (kbMode) return;
         int n = wide ? 3 : 5;
         for (int i = 0; i < n; i++) {
             final int idx = i;
@@ -198,9 +253,12 @@ final class PanelView extends FrameLayout {
         post(() -> {
             date.setVisibility(showDate ? VISIBLE : GONE);
             time.setVisibility(showTime ? VISIBLE : GONE);
-            if (nowWide != wide) relayout(nowWide);
+            if (kbMode) wide = nowWide;
+            else if (nowWide != wide) relayout(nowWide);
         });
     }
+
+    // ------------------------------------------------------------ lifecycle
 
     @Override
     protected void onAttachedToWindow() {
@@ -208,6 +266,8 @@ final class PanelView extends FrameLayout {
         FlexState.panelView = this;
         media.start();
         alerts.start();
+        FlexService s = FlexState.service;
+        if (s != null && kbMode) s.setSystemKeyboardHidden(true);
         h.removeCallbacks(ticker);
         h.post(ticker);
     }
@@ -217,6 +277,8 @@ final class PanelView extends FrameLayout {
         h.removeCallbacks(ticker);
         media.stop();
         alerts.stop();
+        FlexService s = FlexState.service;
+        if (s != null && kbMode) s.setSystemKeyboardHidden(false);
         if (FlexState.panelView == this) FlexState.panelView = null;
         super.onDetachedFromWindow();
     }
@@ -224,6 +286,7 @@ final class PanelView extends FrameLayout {
     private void tick() {
         ticks++;
         media.tick();
+        if (kbMode) kb.refresh();
         if (ticks % 2 == 1) {
             Date now = new Date();
             time.setText(DateFormat.getTimeFormat(getContext()).format(now));

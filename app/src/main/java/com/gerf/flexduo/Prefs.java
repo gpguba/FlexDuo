@@ -1,7 +1,11 @@
 package com.gerf.flexduo;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -57,5 +61,37 @@ final class Prefs {
 
     static void setOffApps(Context c, Set<String> s) {
         sp(c).edit().putStringSet("offApps", new HashSet<String>(s)).apply();
+    }
+
+    private static Set<String> browsers;
+
+    /** Apps that open any web link, i.e. browsers (Chrome, Samsung Internet, Firefox...). */
+    static boolean isBrowser(Context c, String pkg) {
+        if (browsers == null) {
+            Set<String> b = new HashSet<String>();
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://flexduo-check.invalid/"));
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                for (ResolveInfo ri : c.getPackageManager().queryIntentActivities(i, PackageManager.MATCH_ALL)) {
+                    b.add(ri.activityInfo.packageName);
+                }
+            } catch (Exception ignored) {
+            }
+            browsers = b;
+        }
+        return browsers.contains(pkg);
+    }
+
+    /** Keyboard panel for this app? Set by the panel's keyboard button; browsers default to yes. */
+    static boolean keyboardPanel(Context c, String pkg) {
+        if (pkg == null) return false;
+        int v = sp(c).getInt("pt:" + pkg, 0);
+        if (v == 1) return true;
+        if (v == 2) return false;
+        return isBrowser(c, pkg);
+    }
+
+    static void setKeyboardPanel(Context c, String pkg, boolean kb) {
+        sp(c).edit().putInt("pt:" + pkg, kb ? 1 : 2).apply();
     }
 }

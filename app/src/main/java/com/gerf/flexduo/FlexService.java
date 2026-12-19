@@ -23,7 +23,10 @@ import android.view.Gravity;
 import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
+import android.text.InputType;
+import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
@@ -656,6 +659,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         removeOverlayPanel();
         hideCursorNow();
         releaseRotation();
+        setSystemKeyboardHidden(false);
     }
 
     /** The panel's X button or the tile. */
@@ -827,6 +831,79 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     boolean global(int action) {
         return performGlobalAction(action);
+    }
+
+    // ---------------------------------------------------------------- keyboard panel (Android 13+)
+
+    private android.accessibilityservice.InputMethod.AccessibilityInputConnection kbConn() {
+        if (Build.VERSION.SDK_INT < 33) return null;
+        android.accessibilityservice.InputMethod im = getInputMethod();
+        return im == null ? null : im.getCurrentInputConnection();
+    }
+
+    private EditorInfo kbEditor() {
+        if (Build.VERSION.SDK_INT < 33) return null;
+        android.accessibilityservice.InputMethod im = getInputMethod();
+        return im == null ? null : im.getCurrentInputEditorInfo();
+    }
+
+    /** A text box is focused in the app and we can type into it. */
+    boolean kbReady() {
+        return kbConn() != null && kbEditor() != null && kbEditor().inputType != InputType.TYPE_NULL;
+    }
+
+    boolean kbCommit(String text) {
+        android.accessibilityservice.InputMethod.AccessibilityInputConnection ic = kbConn();
+        if (ic == null) return false;
+        ic.commitText(text, 1, null);
+        return true;
+    }
+
+    boolean kbKey(int code) {
+        android.accessibilityservice.InputMethod.AccessibilityInputConnection ic = kbConn();
+        if (ic == null) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
+        return true;
+    }
+
+    private int kbAction() {
+        EditorInfo ei = kbEditor();
+        if (ei == null) return EditorInfo.IME_ACTION_NONE;
+        if ((ei.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return EditorInfo.IME_ACTION_NONE;
+        if ((ei.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0) return EditorInfo.IME_ACTION_NONE;
+        return ei.imeOptions & EditorInfo.IME_MASK_ACTION;
+    }
+
+    /** Enter does what the text box asks for (Go, Search, Send...), or a plain new line. */
+    boolean kbEnter() {
+        android.accessibilityservice.InputMethod.AccessibilityInputConnection ic = kbConn();
+        if (ic == null) return false;
+        int a = kbAction();
+        if (a >= EditorInfo.IME_ACTION_GO && a <= EditorInfo.IME_ACTION_PREVIOUS) ic.performEditorAction(a);
+        else kbKey(KeyEvent.KEYCODE_ENTER);
+        return true;
+    }
+
+    String kbEnterLabel() {
+        switch (kbAction()) {
+            case EditorInfo.IME_ACTION_GO: return "Go";
+            case EditorInfo.IME_ACTION_SEARCH: return "Search";
+            case EditorInfo.IME_ACTION_SEND: return "Send";
+            case EditorInfo.IME_ACTION_NEXT: return "Next";
+            case EditorInfo.IME_ACTION_DONE: return "Done";
+            default: return null;
+        }
+    }
+
+    /** While the keyboard panel is up, keep the phone's own keyboard from popping up. */
+    void setSystemKeyboardHidden(boolean hide) {
+        try {
+            getSoftKeyboardController().setShowMode(hide ? SHOW_MODE_HIDDEN : SHOW_MODE_AUTO);
+        } catch (Exception ex) {
+            diag("Couldn't change the phone keyboard: " + ex.getMessage());
+        }
     }
 
     // ---------------------------------------------------------------- helpers
