@@ -461,7 +461,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             rotationHint();
             // Media apps centre full-screen video on the whole screen, so half of it ends up under
             // the panel. Try putting the app in a pop-up window that covers just the top half.
-            if (Prefs.popupVideo(this) && !Prefs.keyboardPanel(this, pkg)) {
+            if (Prefs.popupVideo(this) && (!Prefs.keyboardPanel(this, pkg) || Prefs.isPlayingNow(this, pkg))) {
                 h.postDelayed(() -> tryTopPopup(pkg, my), 350);
             }
             return;
@@ -692,6 +692,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     private static final int WINDOWING_MODE_FULLSCREEN = 1, WINDOWING_MODE_FREEFORM = 5;
     private String poppedPkg;
     private boolean poppedByHelper;
+    private int poppedMethod;
 
     /**
      * Relaunch the app with launch bounds = top half and, if Android lets us, the freeform
@@ -700,20 +701,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     private void tryTopPopup(final String pkg, final int my) {
         if (my != gen) return;
         if (PowerHelper.ready()) {
-            final Rect before = appWindowBounds(pkg);
-            final Rect sb = screenBounds();
-            PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, new Rect(0, 0, sb.width(), sb.height() / 2), res ->
-                    h.postDelayed(() -> {
-                        if (my != gen) return;
-                        Rect after = appWindowBounds(pkg);
-                        boolean inTop = after != null && after.height() > 0 && after.bottom <= sb.height() * 0.62f;
-                        if (inTop) {
-                            poppedPkg = pkg;
-                            poppedByHelper = true;
-                        }
-                        diag("Pop-up via helper (" + res + "): window " + shortRect(before) + " -> " + shortRect(after)
-                                + (inTop ? ", now in the top half" : ", still full screen"));
-                    }, 1200));
+            helperPopup(pkg, my, 0, appWindowBounds(pkg));
             return;
         }
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
@@ -742,6 +730,42 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         }, 1500);
     }
 
+    /** Try the helper's ways of moving the window one by one, checking after each where it went. */
+    private void helperPopup(final String pkg, final int my, final int method, final Rect before) {
+        final Rect sb = screenBounds();
+        PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, method, new Rect(0, 0, sb.width(), sb.height() / 2), res ->
+                h.postDelayed(() -> {
+                    if (my != gen) return;
+                    Rect after = appWindowBounds(pkg);
+                    boolean inTop = after != null && after.height() > 0 && after.bottom <= sb.height() * 0.62f;
+                    diag("Pop-up way " + method + " (" + res + "): window " + shortRect(before) + " -> " + shortRect(after)
+                            + (inTop ? ", now in the top half" : ", still full screen"));
+                    if (inTop) {
+                        poppedPkg = pkg;
+                        poppedByHelper = true;
+                        poppedMethod = method;
+                    } else if (method < 2) {
+                        helperPopup(pkg, my, method + 1, before);
+                    } else {
+                        toast("Couldn't move the app into the top half. Copy status in FlexDuo shows why.");
+                    }
+                }, 1300));
+    }
+
+    /** Panel button: move the app in front to the top half, or put it back. */
+    void toggleTopPopup() {
+        if (poppedPkg != null) {
+            restoreFromPopup();
+            return;
+        }
+        String pkg = FlexState.topPkg;
+        if (pkg == null) {
+            toast("No app to move");
+            return;
+        }
+        tryTopPopup(pkg, gen);
+    }
+
     /** Back to full screen when the panel goes away. */
     private void restoreFromPopup() {
         final String pkg = poppedPkg;
@@ -749,7 +773,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         if (pkg == null) return;
         if (poppedByHelper) {
             poppedByHelper = false;
-            PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, null, null);
+            PowerHelper.moveTask(pkg, WINDOWING_MODE_FULLSCREEN, poppedMethod, null, null);
             return;
         }
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);

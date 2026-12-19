@@ -29,12 +29,15 @@ import java.util.List;
  *   'P' ping            -> 'P'
  *   'S' x y h v         scroll like a mouse wheel at (x, y), no reply
  *   'W' pkg mode l t r b   move the app's task to windowing mode (1 full screen, 5 pop-up) with bounds
+ *   'X' pkg mode method l t r b   the same, choosing one of three ways (see moveTask)
  *   'C' command         run a shell command -> output
  *   'Q'                 quit
  *
  * Runs outside the app (no Context), so it only uses framework classes.
  */
 public final class Helper {
+    /** Bumped when the protocol changes, so FlexDuo replaces an older helper that's still running. */
+    static final int VERSION = 2;
     private static Object inputManager;
     private static Method injectMethod;
 
@@ -73,7 +76,7 @@ public final class Helper {
                 s.close();
                 return;
             }
-            out.writeUTF("ok uid=" + android.os.Process.myUid() + " input=" + (injectMethod != null));
+            out.writeUTF("ok v=" + VERSION + " uid=" + android.os.Process.myUid() + " input=" + (injectMethod != null));
             out.flush();
             while (true) {
                 int op = in.readByte();
@@ -92,7 +95,17 @@ public final class Helper {
                         int mode = in.readInt();
                         int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
                         Rect bounds = r > l && b > t ? new Rect(l, t, r, b) : null;
-                        out.writeUTF(moveTask(pkg, mode, bounds));
+                        out.writeUTF(moveTask(pkg, mode, 0, bounds));
+                        out.flush();
+                        break;
+                    }
+                    case 'X': {
+                        String pkg = in.readUTF();
+                        int mode = in.readInt();
+                        int method = in.readInt();
+                        int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
+                        Rect bounds = r > l && b > t ? new Rect(l, t, r, b) : null;
+                        out.writeUTF(moveTask(pkg, mode, method, bounds));
                         out.flush();
                         break;
                     }
@@ -153,25 +166,64 @@ public final class Helper {
 
     // ------------------------------------------------------------ windows
 
-    /** Same call the launcher makes for "Open in pop-up view": relaunch the task with a mode and bounds. */
-    private static String moveTask(String pkg, int mode, Rect bounds) {
+    /**
+     * Put the app's task into a windowing mode (1 full screen, 5 pop-up) with bounds, one of three ways:
+     * 0 = relaunch from recents with options (what the launcher's "Open in pop-up view" does),
+     * 1 = setTaskWindowingMode + resizeTask, 2 = the am shell commands.
+     */
+    private static String moveTask(String pkg, int mode, int method, Rect bounds) {
         try {
             Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-            int taskId = findTask(atm, pkg);
+            ComponentName[] comp = new ComponentName[1];
+            int taskId = findTask(atm, pkg, comp);
             if (taskId < 0) return "no running task for " + pkg;
-            ActivityOptions o = ActivityOptions.makeBasic();
-            ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(o, mode);
-            if (bounds != null) o.setLaunchBounds(bounds);
-            Method start = atm.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class);
-            Object res = start.invoke(atm, taskId, o.toBundle());
-            return "task " + taskId + " mode " + mode + " result " + res;
+            switch (method) {
+                case 0: {
+                    ActivityOptions o = ActivityOptions.makeBasic();
+                    ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(o, mode);
+                    if (bounds != null) o.setLaunchBounds(bounds);
+                    Method start = atm.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class);
+                    Object res = start.invoke(atm, taskId, o.toBundle());
+                    return "recents: task " + taskId + " result " + res;
+                }
+                case 1: {
+                    StringBuilder r = new StringBuilder("task " + taskId + ": ");
+                    Method swm = findMethod(atm, "setTaskWindowingMode", 3);
+                    if (swm != null) {
+                        swm.invoke(atm, taskId, mode, true);
+                        r.append("setTaskWindowingMode ok; ");
+                    } else {
+                        r.append("no setTaskWindowingMode; ");
+                    }
+                    if (bounds != null) {
+                        Method rt = findMethod(atm, "resizeTask", 3);
+                        if (rt != null) r.append("resizeTask ").append(rt.invoke(atm, taskId, bounds, 0));
+                        else r.append("no resizeTask");
+                    }
+                    return r.toString();
+                }
+                default: {
+                    String a = comp[0] == null ? "no component"
+                            : run("am start --windowingMode " + mode + " -n " + comp[0].flattenToShortString());
+                    String b = bounds == null ? "" : run("am task resize " + taskId + " " + bounds.left + " " + bounds.top
+                            + " " + bounds.right + " " + bounds.bottom);
+                    return "am: " + a.trim() + " | " + b.trim();
+                }
+            }
         } catch (Throwable t) {
             Throwable c = t.getCause() != null ? t.getCause() : t;
-            return "move failed: " + c;
+            return "method " + method + " failed: " + c;
         }
     }
 
-    private static int findTask(Object atm, String pkg) throws Exception {
+    private static Method findMethod(Object o, String name, int params) {
+        for (Method m : o.getClass().getMethods()) {
+            if (m.getName().equals(name) && m.getParameterTypes().length == params) return m;
+        }
+        return null;
+    }
+
+    private static int findTask(Object atm, String pkg, ComponentName[] compOut) throws Exception {
         for (Method m : atm.getClass().getMethods()) {
             if (!m.getName().equals("getTasks")) continue;
             Class<?>[] p = m.getParameterTypes();
@@ -194,6 +246,7 @@ public final class Helper {
                 ComponentName base = (ComponentName) ti.getClass().getField("baseActivity").get(ti);
                 ComponentName top = (ComponentName) ti.getClass().getField("topActivity").get(ti);
                 if ((base != null && pkg.equals(base.getPackageName())) || (top != null && pkg.equals(top.getPackageName()))) {
+                    compOut[0] = base != null && pkg.equals(base.getPackageName()) ? base : top;
                     return id;
                 }
             }

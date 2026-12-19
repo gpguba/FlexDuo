@@ -335,6 +335,17 @@ final class PowerHelper {
                 s.close();
                 return false;
             }
+            if (!hello.contains("v=" + Helper.VERSION + " ")) {
+                // An older helper from a previous FlexDuo version: stop it so the new one can start.
+                try {
+                    o.writeByte('Q');
+                    o.flush();
+                } catch (Exception ignored) {
+                }
+                s.close();
+                log(app, "Helper: replacing an older helper (" + hello + ")");
+                return false;
+            }
             sock = s;
             out = o;
             in = i;
@@ -392,16 +403,17 @@ final class PowerHelper {
         });
     }
 
-    /** Put the app's window into a mode (1 full screen, 5 pop-up) with optional bounds. */
-    static void moveTask(String pkg, int mode, Rect bounds, Done done) {
+    /** Put the app's window into a mode (1 full screen, 5 pop-up) with optional bounds, using way 0, 1 or 2. */
+    static void moveTask(String pkg, int mode, int method, Rect bounds, Done done) {
         LINK.execute(() -> {
             String r;
             try {
                 if (!ready()) throw new IllegalStateException("helper not running");
                 synchronized (PowerHelper.class) {
-                    out.writeByte('W');
+                    out.writeByte('X');
                     out.writeUTF(pkg);
                     out.writeInt(mode);
+                    out.writeInt(method);
                     out.writeInt(bounds == null ? 0 : bounds.left);
                     out.writeInt(bounds == null ? 0 : bounds.top);
                     out.writeInt(bounds == null ? 0 : bounds.right);

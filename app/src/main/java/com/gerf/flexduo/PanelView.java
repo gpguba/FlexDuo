@@ -83,6 +83,11 @@ final class PanelView extends FrameLayout {
         modeBtn = Ui.iconButton(c, R.drawable.ic_keyboard, 36, Ui.CARD2, "Switch keyboard or media panel", v -> toggleMode());
         header.addView(modeBtn);
         header.addView(Ui.gap(c, 6, 1));
+        header.addView(Ui.iconButton(c, R.drawable.ic_top, 36, Ui.CARD2, "Move the app to the top half, or back", v -> {
+            FlexService s = FlexState.service;
+            if (s != null) s.toggleTopPopup();
+        }));
+        header.addView(Ui.gap(c, 6, 1));
         header.addView(Ui.iconButton(c, R.drawable.ic_flip, 36, Ui.CARD2, "Flip the screen", v -> {
             FlexService s = FlexState.service;
             if (s != null) s.flipScreen();

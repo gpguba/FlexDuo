@@ -162,6 +162,20 @@ final class Prefs {
         return false;
     }
 
+    /** This app has a video or song playing right now (needs notification access). */
+    static boolean isPlayingNow(Context c, String pkg) {
+        try {
+            MediaSessionManager msm = (MediaSessionManager) c.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) return false;
+            for (MediaController m : msm.getActiveSessions(new ComponentName(c, NotifListener.class))) {
+                PlaybackState st = m.getPlaybackState();
+                if (pkg.equals(m.getPackageName()) && st != null && st.getState() == PlaybackState.STATE_PLAYING) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     static void setKeyboardPanel(Context c, String pkg, boolean kb) {
         setPanelChoice(c, pkg, kb ? PC_KEYBOARD : PC_MEDIA);
     }
