@@ -430,6 +430,31 @@ final class PowerHelper {
         });
     }
 
+    /** Resize the app's pop-up window in place. */
+    static void resizeTask(String pkg, Rect bounds, Done done) {
+        LINK.execute(() -> {
+            String r;
+            try {
+                if (!ready()) throw new IllegalStateException("helper not running");
+                synchronized (PowerHelper.class) {
+                    out.writeByte('Z');
+                    out.writeUTF(pkg);
+                    out.writeInt(bounds.left);
+                    out.writeInt(bounds.top);
+                    out.writeInt(bounds.right);
+                    out.writeInt(bounds.bottom);
+                    out.flush();
+                    r = in.readUTF();
+                }
+            } catch (Exception e) {
+                dropLink();
+                r = "helper error: " + e.getMessage();
+            }
+            final String fr = r;
+            if (done != null) MAIN.post(() -> done.on(fr));
+        });
+    }
+
     /** Back to full screen from a pop-up, leaving no half-height size behind. */
     static void restoreTask(String pkg, Rect full, Done done) {
         LINK.execute(() -> {

@@ -31,6 +31,7 @@ import java.util.List;
  *   'W' pkg mode l t r b   move the app's task to windowing mode (1 full screen, 5 pop-up) with bounds
  *   'X' pkg mode method l t r b   the same, choosing one of three ways (see moveTask)
  *   'R' pkg l t r b     back to full screen (bounds = the whole screen) -> what it did
+ *   'Z' pkg l t r b     resize the app's pop-up -> what it did
  *   'C' command         run a shell command -> output
  *   'Q'                 quit
  *
@@ -38,7 +39,7 @@ import java.util.List;
  */
 public final class Helper {
     /** Bumped when the protocol changes, so FlexDuo replaces an older helper that's still running. */
-    static final int VERSION = 3;
+    static final int VERSION = 4;
     private static Object inputManager;
     private static Method injectMethod;
 
@@ -114,6 +115,13 @@ public final class Helper {
                         String pkg = in.readUTF();
                         int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
                         out.writeUTF(restoreTask(pkg, new Rect(l, t, r, b)));
+                        out.flush();
+                        break;
+                    }
+                    case 'Z': {
+                        String pkg = in.readUTF();
+                        int l = in.readInt(), t = in.readInt(), r = in.readInt(), b = in.readInt();
+                        out.writeUTF(resizeOnly(pkg, new Rect(l, t, r, b)));
                         out.flush();
                         break;
                     }
@@ -265,6 +273,31 @@ public final class Helper {
             r.append("failed: ").append(t.getCause() != null ? t.getCause() : t);
         }
         return r.toString();
+    }
+
+    /** Resize a pop-up in place (resizeTask), falling back to relaunching it with the new bounds. */
+    private static String resizeOnly(String pkg, Rect bounds) {
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            ComponentName[] comp = new ComponentName[1];
+            int taskId = findTask(atm, pkg, comp);
+            if (taskId < 0) return "no running task for " + pkg;
+            Method rt = findMethod(atm, "resizeTask", 3);
+            if (rt != null) {
+                try {
+                    Object ok = rt.invoke(atm, taskId, bounds, 0);
+                    if (Boolean.TRUE.equals(ok)) return "resizeTask ok";
+                } catch (Throwable ignored) {
+                }
+            }
+            ActivityOptions o = ActivityOptions.makeBasic();
+            ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(o, 5);
+            o.setLaunchBounds(bounds);
+            Method start = atm.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class);
+            return "relaunched " + start.invoke(atm, taskId, o.toBundle());
+        } catch (Throwable t) {
+            return "resize failed: " + (t.getCause() != null ? t.getCause() : t);
+        }
     }
 
     private static Method findMethod(Object o, String name, int params) {

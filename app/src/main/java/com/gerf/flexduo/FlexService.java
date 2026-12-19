@@ -205,7 +205,10 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     private void onSeated() {
         if (!Prefs.enabled(this)) return;
-        if (panelShowing()) return;
+        if (panelShowing()) {
+            diag("Seated, panel already showing");
+            return;
+        }
         if (isLocked()) {
             diag("Seated, but the phone is locked");
             return;
@@ -214,7 +217,10 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             diag("Seated, but the inner screen is off");
             return;
         }
-        String fg = curPkg;
+        // Which app is really on top, from the window list. The last "window changed" event can be
+        // stale, e.g. the home screen that sat behind a pop-up.
+        String fg = frontAppFromWindows();
+        if (fg == null) fg = curPkg;
         if (fg == null || launchers.contains(fg)) {
             diag("Seated on the home screen, so there's no app to move");
             return;
@@ -223,8 +229,9 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             diag("Seated while FlexDuo settings were open. Open another app to try it");
             return;
         }
+        curPkg = fg;
+        lastApp = fg;
         String pkg = lastApp;
-        if (pkg == null) return;
         if (!Prefs.appOn(this, pkg)) {
             diag("Seated, but " + pkg + " is switched off in the app list");
             return;
@@ -734,7 +741,8 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     /** Try the helper's ways of moving the window one by one, checking after each where it went. */
     private void helperPopup(final String pkg, final int my, final int method, final Rect before) {
         final Rect sb = screenBounds();
-        PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, method, new Rect(0, 0, sb.width(), sb.height() / 2), res ->
+        final Rect want = topHalf();
+        PowerHelper.moveTask(pkg, WINDOWING_MODE_FREEFORM, method, want, res ->
                 h.postDelayed(() -> {
                     if (my != gen) return;
                     Rect after = appWindowBounds(pkg);
@@ -745,12 +753,45 @@ public class FlexService extends AccessibilityService implements Posture.Listene
                         poppedPkg = pkg;
                         poppedByHelper = true;
                         poppedMethod = method;
+                        fitPopup(pkg, my, after, 0);
                     } else if (method < 2) {
                         helperPopup(pkg, my, method + 1, before);
                     } else {
                         toast("Couldn't move the app into the top half. Copy status in FlexDuo shows why.");
                     }
                 }, 1300));
+    }
+
+    /** The area for the pop-up: under the status bar, down to the hinge, full width. */
+    private Rect topHalf() {
+        Rect sb = screenBounds();
+        int status = 0;
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (id != 0) status = getResources().getDimensionPixelSize(id);
+        return new Rect(0, status, sb.width(), sb.height() / 2);
+    }
+
+    /**
+     * One UI can nudge a pop-up down or shrink it, so its bottom slips under the panel or it leaves
+     * gaps. Measure where it landed and resize it to end exactly at the hinge, full width.
+     */
+    private void fitPopup(final String pkg, final int my, final Rect got, final int attempt) {
+        final Rect sb = screenBounds();
+        final int hinge = sb.height() / 2;
+        boolean fits = got.bottom <= hinge + 6 && got.bottom >= hinge - 24 && got.width() >= sb.width() - 12;
+        if (fits || attempt >= 2) {
+            if (!fits) diag("Pop-up still doesn't fit: " + shortRect(got));
+            return;
+        }
+        final Rect want = new Rect(0, Math.max(0, Math.min(got.top, hinge - 300)), sb.width(), hinge);
+        // Shift up by however far One UI pushed it past the hinge (keeps any caption bar visible).
+        if (got.bottom > hinge && got.top > 0) want.top = Math.max(0, got.top - (got.bottom - hinge));
+        PowerHelper.resizeTask(pkg, want, res -> h.postDelayed(() -> {
+            if (my != gen) return;
+            Rect after = appWindowBounds(pkg);
+            diag("Fit pop-up to " + shortRect(want) + " (" + res + "): now " + shortRect(after));
+            if (after != null) fitPopup(pkg, my, after, attempt + 1);
+        }, 900));
     }
 
     /** Panel button: move the app in front to the top half, or put it back. */
@@ -815,6 +856,26 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** The top-most app window that isn't an overlay: what you're actually looking at. */
+    private String frontAppFromWindows() {
+        try {
+            java.util.List<AccessibilityWindowInfo> ws = new java.util.ArrayList<>(getWindows());
+            java.util.Collections.sort(ws, (a, b) -> Integer.compare(b.getLayer(), a.getLayer()));
+            for (AccessibilityWindowInfo w : ws) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null) continue;
+                CharSequence p = root.getPackageName();
+                if (p == null) continue;
+                String pkg = p.toString();
+                if (ignore.contains(pkg)) continue;
+                return pkg;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     /** Where the app's window is on screen, from the accessibility window list. */
