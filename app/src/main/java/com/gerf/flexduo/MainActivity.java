@@ -264,7 +264,8 @@ public class MainActivity extends Activity implements Posture.Listener {
         radios(beh, new String[]{"Short side of the sensor", "Long side of the sensor (default)"},
                 new int[]{0, 1}, Prefs.hingeAxis(this), v -> Prefs.putInt(this, "hingeAxis", v));
         Button resetTurn = smallButton("Reset screen-turn learning", v -> {
-            Prefs.sp(this).edit().remove("hingeSide").remove("standInvert").remove("rotSwap").remove("lastGood").apply();
+            Prefs.sp(this).edit().remove("hingeSide").remove("standInvert").remove("rotSwap").remove("lastGood")
+                    .remove("popFix").remove("popMinTop").remove("popWay").apply();
             Toast.makeText(this, "Cleared. FlexDuo will work it out again next time you fold.", Toast.LENGTH_SHORT).show();
         });
         beh.addView(resetTurn);

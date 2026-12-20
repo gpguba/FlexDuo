@@ -895,12 +895,16 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     /** The area for the pop-up: under the status bar, down to the hinge, full width. */
     private Rect topHalf() {
         Rect sb = screenBounds();
-        return new Rect(0, statusBar(), sb.width(), sb.height() / 2);
+        return new Rect(0, minTop(), sb.width(), sb.height() / 2);
     }
 
-    private int statusBar() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        return id != 0 ? getResources().getDimensionPixelSize(id) : 0;
+    /**
+     * How high a pop-up may go. We aim for the very top, so the status bar sits over the app like a
+     * full-screen app and no wallpaper shows; if One UI keeps pop-ups below the status bar, this
+     * remembers where it stopped.
+     */
+    private int minTop() {
+        return Prefs.sp(this).getInt("popMinTop", 0);
     }
 
     /** The bounds that gave a perfect fit last time on this screen size, else the plain top half. */
@@ -921,7 +925,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     private boolean fitsTop(Rect got, Rect sb) {
         int hinge = sb.height() / 2;
         return got.bottom <= hinge + 6 && got.bottom >= hinge - 24 && got.width() >= sb.width() - 12
-                && got.top <= statusBar() + 40;
+                && got.top <= minTop() + 6;
     }
 
     /**
@@ -936,7 +940,17 @@ public class FlexService extends AccessibilityService implements Posture.Listene
                     + asked.top + "," + asked.right + "," + asked.bottom).apply();
             return;
         }
-        if (attempt >= 2) {
+        if (asked.top <= 0 && got.top > minTop() + 6 && got.top < sb.height() / 4) {
+            // We asked for the very top and One UI stopped it lower: that's as high as it goes.
+            Prefs.putInt(this, "popMinTop", got.top);
+            diag("Pop-ups can't go above y=" + got.top + " on this phone");
+            if (fitsTop(got, sb)) {
+                Prefs.sp(this).edit().putString("popFix", sb.width() + "," + sb.height() + "," + asked.left + ","
+                        + asked.top + "," + asked.right + "," + asked.bottom).apply();
+                return;
+            }
+        }
+        if (attempt >= 3) {
             diag("Pop-up still doesn't fit: " + shortRect(got));
             return;
         }
@@ -944,7 +958,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         want.left -= got.left;
         want.right += sb.width() - got.right;
         want.bottom -= got.bottom - hinge;
-        if (got.top > statusBar() + 40) want.top -= got.top - statusBar();
+        if (got.top > minTop() + 6) want.top -= got.top - minTop();
         want.left = Math.max(0, want.left);
         want.top = Math.max(0, want.top);
         want.right = Math.min(sb.width(), Math.max(want.left + 100, want.right));
