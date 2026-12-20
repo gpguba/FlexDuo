@@ -34,6 +34,7 @@ public class MainActivity extends Activity implements Posture.Listener {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Posture posture;
     private LinearLayout content;
+    private TextView overStatus;
     private TextView accStatus, notifStatus, writeStatus, rotateStatus, live, appsSummary, angleLabel, speedLabel,
             helperStatus;
     private Button testBtn;
@@ -126,6 +127,11 @@ public class MainActivity extends Activity implements Posture.Listener {
         divider(setup);
         writeStatus = step(setup, "Change system settings", "Lets the panel's brightness slider work.", "Open",
                 v -> open(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        divider(setup);
+        overStatus = step(setup, "Display over other apps",
+                "Keeps the status bar icons showing over the black strip above an app in the top half. Without it "
+                        + "the strip shows FlexDuo's own clock and battery instead.", "Open",
+                v -> open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         divider(setup);
         rotateStatus = step(setup, "Auto rotate",
                 "The screen has to turn with the fold so the hinge runs across it. Turn on Auto rotate in Quick Settings, "
@@ -230,7 +236,11 @@ public class MainActivity extends Activity implements Posture.Listener {
         Switch popup = makeSwitch("Move every app into a pop-up window over the top half, so the whole "
                 + "app shows and nothing is hidden by the panel", Prefs.popupVideo(this));
         popup.setOnCheckedChangeListener((b, on) -> Prefs.putBool(this, "popupVideo", on));
+        Switch blackTop = makeSwitch("Black strip behind the status bar above the app, instead of the wallpaper",
+                Prefs.sp(this).getBoolean("blackTop", true));
+        blackTop.setOnCheckedChangeListener((b, on) -> Prefs.putBool(this, "blackTop", on));
         beh.addView(popup);
+        beh.addView(blackTop);
         beh.addView(Ui.text(this, "The keyboard is split with the touchpad in the middle. Tap a text box in the top half, then "
                 + "type; the phone's own keyboard stays hidden while it's up. To pick a panel for one app, tap the keyboard "
                 + "button at the top of the panel, or set it in Apps.", 13, Ui.DIM, false));
@@ -437,6 +447,10 @@ public class MainActivity extends Activity implements Posture.Listener {
         writeStatus.setText(write ? "✓ Allowed" : "Not allowed yet (optional)");
         writeStatus.setTextColor(write ? Ui.GOOD : Ui.DIM);
 
+        boolean over = Settings.canDrawOverlays(this);
+        overStatus.setText(over ? "✓ Allowed" : "Not allowed yet (optional)");
+        overStatus.setTextColor(over ? Ui.GOOD : Ui.DIM);
+
         boolean rotate = Settings.System.getInt(getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0) == 1;
         rotateStatus.setText(rotate ? "✓ On" : "Off (fine if the partly-folded rotate option is on)");
         rotateStatus.setTextColor(rotate ? Ui.GOOD : Ui.DIM);
@@ -456,6 +470,11 @@ public class MainActivity extends Activity implements Posture.Listener {
 
     private void updateLive() {
         StringBuilder sb = new StringBuilder();
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            sb.append("FlexDuo ").append(pi.versionName).append('\n');
+        } catch (Exception ignored) {
+        }
         if (!posture.hasHinge()) {
             sb.append("Hinge sensor: not found on this phone, so fold detection can't work. Use the Flex panel tile.\n");
         } else {

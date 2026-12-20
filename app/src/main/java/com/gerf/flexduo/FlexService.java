@@ -37,6 +37,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
+import android.provider.Settings;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -691,6 +692,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         PanelActivity pa = FlexState.panelActivity;
         if (pa != null) pa.finishAndRemoveTask();
         removeOverlayPanel();
+        removeTopStrip();
         hideCursorNow();
         releaseRotation();
         setSystemKeyboardHidden(false);
@@ -938,6 +940,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         if (fitsTop(got, sb)) {
             Prefs.sp(this).edit().putString("popFix", sb.width() + "," + sb.height() + "," + asked.left + ","
                     + asked.top + "," + asked.right + "," + asked.bottom).apply();
+            showTopStrip(got.top);
             return;
         }
         if (asked.top <= 0 && got.top > minTop() + 6 && got.top < sb.height() / 4) {
@@ -947,11 +950,13 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             if (fitsTop(got, sb)) {
                 Prefs.sp(this).edit().putString("popFix", sb.width() + "," + sb.height() + "," + asked.left + ","
                         + asked.top + "," + asked.right + "," + asked.bottom).apply();
+                showTopStrip(got.top);
                 return;
             }
         }
         if (attempt >= 3) {
             diag("Pop-up still doesn't fit: " + shortRect(got));
+            showTopStrip(got.top);
             return;
         }
         final Rect want = new Rect(asked);
@@ -967,7 +972,49 @@ public class FlexService extends AccessibilityService implements Posture.Listene
                 r -> fitsTop(r, sb), (after, ok) -> {
                     diag("Fit pop-up to " + shortRect(want) + " (" + res + "): now " + shortRect(after));
                     if (after != null) fitPopup(pkg, my, after, want, attempt + 1);
+                    else showTopStrip(want.top);
                 }));
+    }
+
+    // ---------------------------------------------------------------- black strip behind the status bar
+
+    private View topStrip;
+
+    /**
+     * Pop-ups stay below the status bar, and Android keeps the status bar showing while one is open,
+     * so the wallpaper would show behind it. Paint that strip black so it looks like a full-screen
+     * app. With "Display over other apps" the strip sits under the status bar and its icons stay;
+     * without it, the strip covers them and shows its own clock and battery.
+     */
+    private void showTopStrip(int height) {
+        removeTopStrip();
+        if (wm == null || height < 8 || !Prefs.sp(this).getBoolean("blackTop", true) || poppedPkg == null) return;
+        boolean under = Settings.canDrawOverlays(this);
+        View v = under ? new View(this) : new StatusStripView(this);
+        v.setBackgroundColor(0xFF000000);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, height,
+                under ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        try {
+            wm.addView(v, lp);
+            topStrip = v;
+        } catch (Exception ex) {
+            diag("Couldn't show the black top strip: " + ex.getMessage());
+        }
+    }
+
+    private void removeTopStrip() {
+        if (topStrip == null) return;
+        try {
+            wm.removeView(topStrip);
+        } catch (Exception ignored) {
+        }
+        topStrip = null;
     }
 
     /** Panel button: move the app in front to the top half, or put it back. */
@@ -986,6 +1033,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
 
     /** Back to full screen when the panel goes away. */
     private void restoreFromPopup() {
+        removeTopStrip();
         final String pkg = poppedPkg;
         poppedPkg = null;
         if (pkg == null) return;
