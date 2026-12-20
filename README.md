@@ -32,6 +32,8 @@ The settings screen shows the live hinge angle, whether the hinge reads as level
 
 ## Power helper (built-in, like Shizuku)
 
+**Optional.** FlexDuo works without Developer options: apps move into the top half through Android's public `ActivityManager.moveTaskToFront` with pop-up launch bounds (Samsung phones support pop-up windows), and two-finger scrolling flicks the page when you lift your fingers. The helper only adds live scrolling.
+
 FlexDuo can give itself ADB-level access through the phone's own Wireless debugging, with no PC and no extra app. This makes two-finger scrolling live (sent as mouse-wheel events while your fingers move) and lets apps move into a pop-up covering the top half.
 
 1. Turn on Developer options, then Wireless debugging (it needs Wi-Fi).

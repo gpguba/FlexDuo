@@ -2,6 +2,7 @@ package com.gerf.flexduo;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -14,6 +15,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -715,6 +717,86 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     private String poppedPkg;
     private boolean poppedByHelper;
     private int poppedMethod;
+    /** Task of an app popped up without the helper (public moveTaskToFront), else -1. */
+    private int poppedTask = -1;
+    /** ActivityOptions' key for the windowing mode; its setter is hidden, but the bundle key is not checked. */
+    private static final String KEY_WINDOWING_MODE = "android.activity.windowingMode";
+
+    /** The task id of the app's window. The getter is hidden, so fall back to its description. */
+    private int taskIdOf(String pkg) {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null || root.getPackageName() == null || !pkg.equals(root.getPackageName().toString())) continue;
+                try {
+                    Object id = AccessibilityWindowInfo.class.getMethod("getTaskId").invoke(w);
+                    if (id instanceof Integer && (Integer) id >= 0) return (Integer) id;
+                } catch (Throwable ignored) {
+                }
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("taskId=(\\d+)").matcher(String.valueOf(w));
+                if (m.find()) return Integer.parseInt(m.group(1));
+                return -1;
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    /**
+     * Move a task to the front in a windowing mode with bounds, using the public
+     * ActivityManager.moveTaskToFront (REORDER_TASKS, a normal permission). Android applies launch
+     * bounds there when the phone supports pop-up windows: no developer options needed.
+     */
+    private String moveTaskPublic(int taskId, int mode, Rect bounds) {
+        try {
+            ActivityOptions o = ActivityOptions.makeBasic();
+            o.setLaunchBounds(bounds);
+            Bundle b = o.toBundle();
+            b.putInt(KEY_WINDOWING_MODE, mode);
+            ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).moveTaskToFront(taskId, 0, b);
+            return "moved";
+        } catch (Exception e) {
+            return "refused: " + e.getMessage();
+        }
+    }
+
+    /** Pop-up without the helper. */
+    private void publicPopup(final String pkg, final int my) {
+        final int task = taskIdOf(pkg);
+        if (task < 0) {
+            diag("Pop-up: couldn't find the app's task, trying a relaunch");
+            legacyPopup(pkg, my);
+            return;
+        }
+        final Rect before = appWindowBounds(pkg);
+        final Rect sb = screenBounds();
+        final Rect want = learnedTop(sb);
+        final String res = moveTaskPublic(task, WINDOWING_MODE_FREEFORM, want);
+        watchWindow(pkg, my, SystemClock.uptimeMillis() + 1500,
+                r -> r.height() > 0 && r.bottom <= sb.height() * 0.62f,
+                (after, inTop) -> {
+                    diag("Pop-up without helper (task " + task + ", " + res + "): window " + shortRect(before) + " -> "
+                            + shortRect(after) + (inTop ? ", now in the top half" : ", still full screen"));
+                    if (inTop) {
+                        poppedPkg = pkg;
+                        poppedByHelper = false;
+                        poppedTask = task;
+                        fitPopup(pkg, my, after, want, 0);
+                    } else {
+                        legacyPopup(pkg, my);
+                    }
+                });
+    }
+
+    /** Resize the pop-up, with the helper or without it. */
+    private void resizePopup(String pkg, Rect want, PowerHelper.Done done) {
+        if (poppedByHelper) {
+            PowerHelper.resizeTask(pkg, want, done);
+        } else if (poppedTask >= 0) {
+            done.on(moveTaskPublic(poppedTask, WINDOWING_MODE_FREEFORM, want));
+        }
+    }
 
     /**
      * Relaunch the app with launch bounds = top half and, if Android lets us, the freeform
@@ -726,6 +808,12 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             helperPopup(pkg, my, 0, appWindowBounds(pkg));
             return;
         }
+        publicPopup(pkg, my);
+    }
+
+    /** Last resort: relaunch the app with pop-up launch options (Android often ignores this for a running app). */
+    private void legacyPopup(final String pkg, final int my) {
+        if (my != gen) return;
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
         if (li == null) return;
         final Rect before = appWindowBounds(pkg);
@@ -735,8 +823,10 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         o.setLaunchBounds(top);
         boolean modeSet = setWindowingMode(o, WINDOWING_MODE_FREEFORM);
         li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Bundle ob = o.toBundle();
+        ob.putInt(KEY_WINDOWING_MODE, WINDOWING_MODE_FREEFORM);
         try {
-            startActivity(li, o.toBundle());
+            startActivity(li, ob);
         } catch (Exception ex) {
             diag("Pop-up launch failed: " + ex.getMessage());
             return;
@@ -859,7 +949,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         want.top = Math.max(0, want.top);
         want.right = Math.min(sb.width(), Math.max(want.left + 100, want.right));
         want.bottom = Math.max(want.top + 100, want.bottom);
-        PowerHelper.resizeTask(pkg, want, res -> watchWindow(pkg, my, SystemClock.uptimeMillis() + 800,
+        resizePopup(pkg, want, res -> watchWindow(pkg, my, SystemClock.uptimeMillis() + 800,
                 r -> fitsTop(r, sb), (after, ok) -> {
                     diag("Fit pop-up to " + shortRect(want) + " (" + res + "): now " + shortRect(after));
                     if (after != null) fitPopup(pkg, my, after, want, attempt + 1);
@@ -890,14 +980,36 @@ public class FlexService extends AccessibilityService implements Posture.Listene
             restoreAndCheck(pkg, 0);
             return;
         }
+        if (poppedTask >= 0) {
+            final int task = poppedTask;
+            poppedTask = -1;
+            h.postDelayed(() -> {
+                String res = moveTaskPublic(task, WINDOWING_MODE_FULLSCREEN, screenBounds());
+                watchWindow(pkg, -1, SystemClock.uptimeMillis() + 1500,
+                        r -> r.height() >= screenBounds().height() * 0.9f,
+                        (after, ok) -> {
+                            ok = ok || after == null;
+                            diag("Back to full screen without helper (" + res + "): window " + shortRect(after)
+                                    + (ok ? "" : ", still short"));
+                            if (!ok) legacyRestore(pkg);
+                        });
+            }, 120);
+            return;
+        }
+        legacyRestore(pkg);
+    }
+
+    private void legacyRestore(String pkg) {
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
         if (li == null) return;
         ActivityOptions o = ActivityOptions.makeBasic();
         boolean modeSet = setWindowingMode(o, WINDOWING_MODE_FULLSCREEN);
         if (!modeSet) o.setLaunchBounds(screenBounds());
         li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Bundle ob = o.toBundle();
+        ob.putInt(KEY_WINDOWING_MODE, WINDOWING_MODE_FULLSCREEN);
         try {
-            startActivity(li, o.toBundle());
+            startActivity(li, ob);
         } catch (Exception ignored) {
         }
     }
@@ -1074,7 +1186,24 @@ public class FlexService extends AccessibilityService implements Posture.Listene
     }
 
     /** Swipe the top app by (dx, dy), moving the start point so the whole swipe fits. */
+    /**
+     * Scroll on release with the speed your fingers had when they lifted, so the page flicks on
+     * like a normal swipe (used when the helper isn't running and live scroll isn't possible).
+     */
+    void flickAtCursor(float dx, float dy, float vx, float vy) {
+        float gain = 2.6f;
+        float speed = (float) Math.hypot(vx, vy) * gain; // px/s
+        float dist = (float) Math.hypot(dx * gain, dy * gain);
+        long dur = 320;
+        if (speed > 350 && dist > 0) dur = (long) Ui.clamp(dist / speed * 1000f, 45, 320);
+        scrollAtCursor(dx * gain, dy * gain, dur);
+    }
+
     void scrollAtCursor(float dx, float dy) {
+        scrollAtCursor(dx, dy, 320);
+    }
+
+    void scrollAtCursor(float dx, float dy, long dur) {
         Rect a = padArea();
         float maxX = a.width() * 0.85f, maxY = a.height() * 0.85f;
         dx = Ui.clamp(dx, -maxX, maxX);
@@ -1087,7 +1216,7 @@ public class FlexService extends AccessibilityService implements Posture.Listene
         Path p = new Path();
         p.moveTo(sx, sy);
         p.lineTo(sx + dx, sy + dy);
-        stroke(p, 320);
+        stroke(p, dur);
     }
 
     /**

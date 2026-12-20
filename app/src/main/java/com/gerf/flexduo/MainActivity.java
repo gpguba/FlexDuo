@@ -133,10 +133,11 @@ public class MainActivity extends Activity implements Posture.Listener {
                 "Display", v -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
 
         // Power helper (built-in Shizuku-style ADB access)
-        LinearLayout ph = card("Power helper");
-        ph.addView(Ui.text(this, "Built-in ADB access through your phone's own Wireless debugging: no PC, no extra app. "
-                + "It makes two-finger scrolling live and lets video apps move into the top half. It keeps running "
-                + "until the phone restarts.", 13, Ui.DIM, false));
+        LinearLayout ph = card("Power helper (optional)");
+        ph.addView(Ui.text(this, "Not needed: FlexDuo works without Developer options. Without the helper, two-finger "
+                + "scrolling moves the page when you lift your fingers, with a flick like a normal swipe. The helper "
+                + "makes it move live with your fingers. It uses your phone's own Wireless debugging (no PC, no extra "
+                + "app), so it needs Developer options, and keeps running until the phone restarts.", 13, Ui.DIM, false));
         helperStatus = Ui.text(this, "", 14, Ui.TEXT, true);
         helperStatus.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
         ph.addView(helperStatus);

@@ -10,6 +10,7 @@ import android.text.TextPaint;
 import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 
 /**
@@ -39,6 +40,7 @@ final class TouchpadView extends View {
     private float lastTapX, lastTapY;
     private static final long AFTER_SCROLL_MS = 450, TAP_MS = 230, DOUBLE_MS = 380;
     private float twoX0, twoY0, twoX, twoY;
+    private VelocityTracker vt;
     private final float[] pts = new float[600];
     private int nPts;
 
@@ -108,6 +110,9 @@ final class TouchpadView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         FlexService s = FlexState.service;
+        if (vt == null) vt = VelocityTracker.obtain();
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) vt.clear();
+        vt.addMovement(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = e.getX();
@@ -181,7 +186,11 @@ final class TouchpadView extends View {
                 removeCallbacks(arm);
                 pressed = false;
                 if (s != null) {
-                    if (two && !liveScrolled) s.scrollAtCursor((twoX - twoX0) * 2.6f, (twoY - twoY0) * 2.6f);
+                    if (two && !liveScrolled) {
+                        vt.computeCurrentVelocity(1000);
+                        int id = e.getPointerId(0);
+                        s.flickAtCursor(twoX - twoX0, twoY - twoY0, vt.getXVelocity(id), vt.getYVelocity(id));
+                    }
                     else if (dragging) s.dragAlong(pts, nPts, e.getEventTime() - dragStart);
                     else if (armed && !residual) s.longPressAtCursor();
                     else if (!two && !residual && maxDist < tapSlop && e.getEventTime() - downTime < TAP_MS) onTap(s, e);
